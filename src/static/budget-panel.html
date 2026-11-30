@@ -26,7 +26,7 @@
           </colgroup>
           <thead>
             <tr><th class="subject-sticky" rowspan="2" scope="col">預算科目</th><th class="group-heading out-group out-start" colspan="5">流出：<select id="fromOwner" aria-label="選擇流出單位"><option value="">請選擇單位</option></select></th><th class="group-heading in-group in-start" colspan="5">流入：<select id="toOwner" aria-label="選擇流入單位"><option value="">請選擇單位</option></select></th></tr>
-            <tr><th class="out-start" scope="col">規劃流出</th><th scope="col">規劃流入</th><th scope="col">可用餘額</th><th scope="col">規劃後餘額</th><th class="status-heading" scope="col">狀態</th><th class="in-start" scope="col">規劃流出</th><th scope="col">規劃流入</th><th scope="col">可用餘額</th><th scope="col">規劃後餘額</th><th class="status-heading" scope="col">狀態</th></tr>
+            <tr><th class="out-start" scope="col">規劃流出</th><th scope="col">規劃流入</th><th scope="col">可流出</th><th scope="col">規劃後可流出</th><th class="status-heading" scope="col">狀態</th><th class="in-start" scope="col">規劃流出</th><th scope="col">規劃流入</th><th scope="col">可流出</th><th scope="col">規劃後可流出</th><th class="status-heading" scope="col">狀態</th></tr>
           </thead>
           <tbody id="budgetRows"><tr><td colspan="11" class="empty">請先選擇專案條件</td></tr></tbody>
         </table>
@@ -34,8 +34,8 @@
       <ul class="hint budget-panel-notes">
         <li><strong>規劃流出：</strong>系統已先保留（即圈存）的金額，不能核銷或另做流用。</li>
         <li><strong>規劃流入：</strong>尚未轉入，不能先流出。</li>
-        <li><strong>可用餘額：</strong>目前流出上限以此為準。</li>
-        <li><strong>規劃後餘額：</strong>可用餘額加規劃流入；負數表示規劃完成後仍需補足。</li>
+        <li><strong>可流出：</strong>科目公司帳餘額扣除已規劃流出後的金額。</li>
+        <li><strong>規劃後可流出：</strong>可流出額加上規劃流入，規劃流入不會增加實際流出上限。</li>
         <li><strong>「—」：</strong>表示該單位沒有這筆預算明細。</li>
         <li><strong>編輯既有流用：</strong>本次可流出上限以流用表單提示為準。</li>
       </ul>

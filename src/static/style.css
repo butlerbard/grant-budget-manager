@@ -1183,6 +1183,7 @@ html {
 .tab-count{display:inline-block;min-width:1.4em;margin-left:3px;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--ink) 9%,var(--paper));color:var(--muted);font-size:var(--fs-xs);font-weight:600;line-height:1.35;text-align:center;font-variant-numeric:tabular-nums}
 .workspace-tab[aria-selected="true"] .tab-count{background:color-mix(in srgb,var(--paper) 20%,transparent);color:inherit}
 .budget-over-row>td,.budget-over-row:hover>td,.pending-expense-row>td,.pending-expense-row:hover>td,.transfer-planned-row>td,.transfer-planned-row:hover>td{color:var(--amber);font-weight:700}
+.budget-group-subtotal>td{background:var(--hover-surface);border-top:2px solid var(--line);}
 .transfer-tab-warning{color:var(--amber);font-weight:700}
 .home-toolbar-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:0 0 6px}
 .home-toolbar-row .status-tabs,.home-toolbar-row .home-export{margin:0;padding:0}

@@ -324,19 +324,19 @@ def initialize():
         END;
         CREATE TRIGGER IF NOT EXISTS expense_budget_item_id AFTER INSERT ON expenses BEGIN
           SELECT CASE WHEN NEW.batch_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reimbursement_batches WHERE id=NEW.batch_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'核銷批次不屬於此專案') END;
-          SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.owner AND subject=NEW.subject AND category=NEW.category) THEN RAISE(ABORT,'核銷資料找不到完全相符的預算項目') END;
+          SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.owner AND subject=NEW.subject AND category=NEW.category) THEN RAISE(ABORT,'核銷資料找不到完全相符的預算明細') END;
           UPDATE expenses SET budget_item_id=(SELECT id FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.owner AND subject=NEW.subject AND category=NEW.category) WHERE id=NEW.id;
         END;
         CREATE TRIGGER IF NOT EXISTS expense_budget_item_id_update AFTER UPDATE OF project_id,source,owner,subject,category ON expenses BEGIN
           SELECT CASE WHEN NEW.batch_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reimbursement_batches WHERE id=NEW.batch_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'核銷批次不屬於此專案') END;
-          SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.owner AND subject=NEW.subject AND category=NEW.category) THEN RAISE(ABORT,'核銷資料找不到完全相符的預算項目') END;
+          SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.owner AND subject=NEW.subject AND category=NEW.category) THEN RAISE(ABORT,'核銷資料找不到完全相符的預算明細') END;
           UPDATE expenses SET budget_item_id=(SELECT id FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.owner AND subject=NEW.subject AND category=NEW.category) WHERE id=NEW.id;
         END;
         CREATE TRIGGER IF NOT EXISTS expense_batch_project_update AFTER UPDATE OF project_id,batch_id ON expenses BEGIN
           SELECT CASE WHEN NEW.batch_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reimbursement_batches WHERE id=NEW.batch_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'核銷批次不屬於此專案') END;
         END;
         CREATE TRIGGER IF NOT EXISTS expense_budget_fk_scope BEFORE UPDATE OF budget_item_id ON expenses BEGIN
-          SELECT CASE WHEN NEW.budget_item_id IS NULL OR NOT EXISTS(SELECT 1 FROM budget_items WHERE id=NEW.budget_item_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'核銷預算項目 ID 不屬於此專案') END;
+          SELECT CASE WHEN NEW.budget_item_id IS NULL OR NOT EXISTS(SELECT 1 FROM budget_items WHERE id=NEW.budget_item_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'核銷預算明細 ID 不屬於此專案') END;
         END;
         CREATE TRIGGER IF NOT EXISTS transfer_budget_item_ids AFTER INSERT ON transfers BEGIN
           SELECT CASE WHEN NEW.status='executed' AND NOT EXISTS(SELECT 1 FROM budget_items WHERE project_id=NEW.project_id AND source=NEW.source AND owner=NEW.from_owner AND subject=NEW.from_subject AND category=NEW.from_category) THEN RAISE(ABORT,'流出項目找不到完全相符的預算') END;
@@ -436,6 +436,21 @@ def round_amount(x):
 
 
 MAX_SAFE_MONEY=2**53-1
+class LedgerCapError(ValueError):
+    def __init__(self,label,deficit,detail='',problem='不夠用'):
+        self.label=label;self.deficit=round_amount(deficit)
+        if '科目' in label:advice='可先從同控管組的其他科目流用，或調整金額與規劃圈存。'
+        elif '控管組' in label:advice='可先從其他控管組流用進來，或調整金額與規劃圈存。'
+        elif '單位' in label:advice='請調整流出單位或金額，以符合單位額度。'
+        elif '經費類別' in label:advice='請調整經費類別預算或本次金額。'
+        else:advice='請調整專案預算或本次金額。'
+        state='';custom_advice=''
+        if detail:
+            parts=[part.strip() for part in detail.split('。') if part.strip()]
+            if parts and parts[0].startswith(('這次','本次','本批','本列')):state=parts.pop(0)+'。'
+            if parts:custom_advice='。'.join(parts)+'。'
+        super().__init__(f'{label}{problem}，還差 {self.deficit:,} 元。{state}{custom_advice or advice}')
+
 def input_amount(value,label):
     raw=str(value if value is not None else '').strip()
     if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?',raw):
@@ -444,7 +459,7 @@ def input_amount(value,label):
     if decimal_value!=decimal_value.to_integral_value():
         raise ValueError(f'{label}須為整數元')
     amount=int(decimal_value)
-    if abs(amount)>MAX_SAFE_MONEY:raise ValueError(f'{label}不可超過 {MAX_SAFE_MONEY:,} 元，以確保整數精度')
+    if abs(amount)>MAX_SAFE_MONEY:raise ValueError(f'{label}不可超過 {MAX_SAFE_MONEY:,} 元')
     return amount
 
 
@@ -457,7 +472,7 @@ def validate_transfer_date(project,value):
 
 def validate_transfer_unlocked(row):
     if row and row['locked']:
-        raise ValueError('此流用紀錄已鎖定，不可編輯或刪除；請先解鎖後再操作')
+        raise ValueError('這筆流用已鎖定，不能編輯或刪除。請先解除鎖定後再試。')
 
 
 def transfer_overdraws(db,pid,ids):
@@ -470,12 +485,12 @@ def transfer_overdraws(db,pid,ids):
         incoming=sum(round_amount(r['amount'] or 0) for r in db.execute(
             f"SELECT amount FROM transfers WHERE project_id=? AND to_budget_item_id=? AND status='executed' AND id IN ({','.join('?' for _ in ids)})",
             [pid,item['id'],*ids])) if ids else 0
-        after=item['balance']+outgoing-incoming
+        after=item['company_balance']+outgoing-incoming
         released=sum(round_amount(r['amount'] or 0) for r in db.execute(
             f"SELECT amount FROM transfers WHERE project_id=? AND from_budget_item_id=? AND status='planned' AND id IN ({','.join('?' for _ in ids)})",
             [pid,item['id'],*ids])) if ids else 0
         required=max(0,item.get('reserved_out',0)-released)
-        before=item['balance']
+        before=item['company_balance']
         if after<before and (after<0 or (required>0 and after<required)):
             out.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':max(-after,required-after),'reserved_deficit':max(0,required-after) if required>0 else 0})
     return out
@@ -537,9 +552,18 @@ def cross_unit_reservations(db,pid):
 
 def planned_reservation_message(db,pid,combo,book_balance,reserved,action='核銷'):
     owner,source,category=combo
-    records=list(db.execute("SELECT id,from_subject,to_owner,to_subject FROM transfers WHERE project_id=? AND status='planned' AND from_budget_item_id IS NOT NULL AND amount>0 AND from_owner=? AND source=? AND from_category=? ORDER BY id",(pid,owner,source,category)))
-    detail='；'.join(f"#{r['id']} {r['from_subject']} → {(r['to_owner']+'／'+r['to_subject']) if r['to_owner'] and r['to_subject'] else '流入尚未指定'}" for r in records)
-    return f'單位「{owner}」／經費類別「{source}」／經費屬性「{category}」目前組合餘額 {book_balance:,} 元，其中規劃流用保留 {reserved:,} 元（{detail}）；本筆最多可{action} {max(0,book_balance-reserved):,} 元。如需動用，請先調整或刪除該規劃流用'
+    items=[item for item in totals(db,pid) if (item['owner'],item['source'],item['category'])==combo]
+    group_budget=sum(item['budget'] for item in items)
+    confirmed=sum(item['confirmed_spent'] for item in items)
+    pending=sum(item['pending_spent'] for item in items)
+    plans=list(db.execute("SELECT from_subject,to_owner,to_category,to_subject,amount FROM transfers WHERE project_id=? AND status='planned' AND from_budget_item_id IS NOT NULL AND amount>0 AND from_owner=? AND source=? AND from_category=? ORDER BY id",(pid,owner,source,category)))
+    sources=[]
+    for row in plans:
+        target='／'.join((row['to_owner'] or '單位未指定',row['to_category'] or '屬性未指定',row['to_subject'] or '科目未指定'))
+        sources.append(f"{row['from_subject']} → {target} {round_amount(row['amount']):,} 元")
+    sources='、'.join(sources)
+    detail=f'規劃圈存共 {reserved:,} 元' + (f'，來源：{sources}。' if sources else '。')
+    return f'控管組「{owner}／{source}／{category}」可用 {max(0,book_balance-reserved):,} 元（預算 {group_budget:,}－已核銷 {confirmed:,}－待核銷 {pending:,}－規劃圈存 {reserved:,}）。{detail}如需動用，請先調整相關規劃。'
 
 
 def validate_ledger_caps(db,pid):
@@ -557,7 +581,7 @@ def validate_ledger_caps(db,pid):
                 combo=(rows[0]['owner'],rows[0]['source'],rows[0]['category']);reserved=combo_reserved.get(combo,0);balance-=reserved
         if balance<0:
             if combo and reserved and book_balance>=0:raise ValueError(planned_reservation_message(db,pid,combo,book_balance,reserved,'核銷或流出'))
-            raise ValueError(f'此操作會使{label}可用餘額變成 {balance:,} 元，無法儲存；本次未變更任何資料')
+            raise LedgerCapError(label,-balance)
 
 
 def ledger_cap_balances(db,pid):
@@ -574,8 +598,8 @@ def ledger_cap_balances(db,pid):
 
 def validate_reserved_funding(db,pid):
     for item in totals(db,pid):
-        if item['reserved_out']>0 and item['reserved_out']>item['balance']:
-            raise ValueError(f"此操作會占用「{item['owner']}／{item['subject']}」已圈存的規劃流用 {item['reserved_out']:,} 元；請先調整或取消規劃，本次未變更資料")
+        if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
+            raise LedgerCapError(f'科目「{item["subject"]}」的公司帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃圈存')
 
 
 def backup_ledger_issues(db):
@@ -596,8 +620,8 @@ def backup_ledger_issues(db):
             add(level,name,-balance)
         for item in items:
             label='／'.join(str(item[k]) for k in ('source','owner','category','subject'))
-            if item['reserved_out']>0 and item['reserved_out']>item['balance']:
-                add('規劃圈存',label,item['reserved_out']-item['balance'])
+            if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
+                add('規劃圈存',label,item['reserved_out']-item['company_balance'])
     return issues
 
 
@@ -605,7 +629,7 @@ def check_source_caps(db, project_id, totals_by_source):
     p=require_project(db,project_id)
     allocated=sum(round_amount(v) for v in totals_by_source.values())
     if allocated>round_amount(p['total_budget']):
-        raise ValueError(f'預算明細合計 {allocated:,} 元，超過專案總額 {round_amount(p["total_budget"]):,} 元')
+        raise ValueError(f"預算明細合計超過專案總額 {allocated-round_amount(p['total_budget']):,} 元。請調整預算金額。")
 
 
 def parse_date(value, field):
@@ -634,7 +658,7 @@ def validate_expense_dates(project, reimburse, voucher, row_label='核銷紀錄'
 def validate_payee_name(value):
     name=str(value or '').strip()
     if not name:raise ValueError('請填寫付款對象名稱')
-    if ';' in name or '；' in name:raise ValueError('請勿於付款對象名稱內輸入「;」或「；」；分號僅用於匯入檔的多人分隔')
+    if ';' in name or '；' in name:raise ValueError('付款對象名稱不能包含分號。匯入檔才用分號分隔多人資料，請移除名稱中的分號。')
     return name
 
 
@@ -643,7 +667,7 @@ def import_payee_pairs(names, amounts, total, row_num):
     values=[x.strip() for x in re.split(r'[;；]',str(amounts or ''))] if str(amounts or '').strip() else []
     if not names and not values:return []
     if len(names)!=len(values) or any(not x for x in names) or any(not x for x in values):
-        raise ValueError(f'第 {row_num} 列付款對象與分配金額需成對填寫（以「；」分隔）')
+        raise ValueError(f'第 {row_num} 列的付款對象與分配金額要成對填寫。請用分號分隔每一組資料。')
     pairs=[{'name':n,'amount':input_amount(v,f'第 {row_num} 列付款分配金額')} for n,v in zip(names,values)]
     if sum(x['amount'] for x in pairs)!=total:
         raise ValueError(f'第 {row_num} 列付款分配合計需等於核銷金額 {total:,} 元')
@@ -668,7 +692,8 @@ def totals(db, project_id):
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.to_budget_item_id=b.id AND t.status='executed'),0) AS incoming,
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='executed'),0) AS outgoing,
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='planned'),0) AS reserved_out,
-        COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.budget_item_id=b.id AND e.voided=0),0) AS spent
+        COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.budget_item_id=b.id AND e.voided=0),0) AS spent,
+        COALESCE((SELECT SUM(e.amount) FROM expenses e JOIN reimbursement_batches rb ON rb.id=e.batch_id WHERE e.budget_item_id=b.id AND e.voided=0 AND rb.submitted_date<>'' AND date(rb.submitted_date)=rb.submitted_date AND rb.submitted_date<=date('now','localtime') AND e.voucher_date<>'' AND date(e.voucher_date)=e.voucher_date),0) AS confirmed_spent
       FROM budget_items b
       LEFT JOIN funding_sources fs ON fs.id=b.funding_source_id
       LEFT JOIN units u ON u.id=b.unit_id
@@ -680,7 +705,7 @@ def totals(db, project_id):
     for row in rows:
         item=dict(row); item['source']=item.pop('source_label') or item['source']; item['owner']=item.pop('owner_label') or item['owner']; item['subject']=item.pop('subject_label') or item['subject']; item['category']=item.pop('category_label') or item['category']
         item['incoming']=round_amount(item['incoming']); item['outgoing']=round_amount(item['outgoing']); item['spent']=round_amount(item['spent'])
-        item['reserved_out']=round_amount(item['reserved_out']); item['budget']=round_amount(item['initial'])+item['incoming']-item['outgoing']; item['balance']=item['budget']-item['spent']; item['available_balance']=item['balance']-item['reserved_out']; item['rate']=execution_ratio(item['spent'],item['budget'])
+        item['reserved_out']=round_amount(item['reserved_out']); item['confirmed_spent']=round_amount(item.get('confirmed_spent',0)); item['pending_spent']=item['spent']-item['confirmed_spent']; item['budget']=round_amount(item['initial'])+item['incoming']-item['outgoing']; item['balance']=item['budget']-item['spent']; item['company_balance']=item['budget']-item['confirmed_spent']; item['available_balance']=item['balance']-item['reserved_out']; item['transfer_room']=item['company_balance']-item['reserved_out']; item['rate']=execution_ratio(item['spent'],item['budget'])
         result.append(item)
     return result
 
@@ -767,7 +792,7 @@ def _legacy_smtp_keyring_account(username):
 def smtp_keyring_account(username):
     with connect() as db:
         row=db.execute("SELECT value FROM app_settings WHERE key='smtp_install_id'").fetchone()
-    if not row:raise ValueError('找不到本機郵件憑證識別資料，請重新啟動系統')
+    if not row:raise ValueError('寄件設定資料無法讀取，請重新儲存寄件設定後再試')
     return _smtp_account_for_install(row['value'],username)
 
 
@@ -781,7 +806,7 @@ def smtp_credential_saved(username):
 
 def smtp_password(username):
     try:import keyring
-    except ImportError:raise ValueError('尚未安裝安全憑證套件。請關閉系統後執行 Install-optional-packages.bat 安裝選用套件，再重新啟動。')
+    except ImportError:raise ValueError('寄件功能需要安全憑證元件。請重新啟動系統並完成選用元件安裝。若仍無法使用，請聯絡維護人員。')
     value=keyring.get_password('project-finance-smtp',smtp_keyring_account(username))
     if not value:raise ValueError('尚未設定寄件密碼或應用程式專用密碼。請在「寄件設定」輸入密碼並儲存。')
     return value
@@ -810,13 +835,13 @@ DELETE_OPTION_FIELD={'source':'source','owner':'owner','subject':'subject','cate
 
 def deletion_impact(db, project_id, entity, ids):
     """Describe downstream records before removing budget lines or project options."""
-    if entity not in ('budget','option'):raise ValueError('不支援此類資料的相依檢視')
+    if entity not in ('budget','option'):raise ValueError('無法檢視這類資料，請選取預算明細或選項資料')
     ids=list(dict.fromkeys(int(x) for x in ids))
     if not ids:raise ValueError('請先選取要刪除的資料')
     if entity=='budget':
         marks=','.join('?' for _ in ids)
         selected=[dict(r) for r in db.execute(f"SELECT * FROM budget_items WHERE project_id=? AND id IN ({marks}) ORDER BY id",[project_id,*ids])]
-        if len(selected)!=len(ids):raise ValueError('部分預算項目已不存在或不屬於目前專案，請重新整理')
+        if len(selected)!=len(ids):raise ValueError('部分預算明細已不存在或不屬於目前專案，請重新整理')
         options=[]
     else:
         marks=','.join('?' for _ in ids)
@@ -884,8 +909,7 @@ def deletion_impact(db, project_id, entity, ids):
             validate_ledger_caps(db,project_id)
             validate_reserved_funding(db,project_id)
         except ValueError as error:
-            message=str(error);matched=re.search(r'使(.+?)可用餘額變成 (-[\d,]+) 元',message)
-            cap_blockers.append({'label':matched.group(1) if matched else message,'deficit':abs(int(matched.group(2).replace(',',''))) if matched else 0})
+            cap_blockers.append({'label':getattr(error,'label',str(error)),'deficit':getattr(error,'deficit',0)})
         finally:
             db.execute('ROLLBACK TO deletion_preview_check');db.execute('RELEASE deletion_preview_check')
     blockers=[]
@@ -912,8 +936,8 @@ def delete_with_impact(db, project_id, entity, ids):
         if impact['counts']['expenses']:parts.append(f"核銷紀錄 {impact['counts']['expenses']} 筆")
         if impact['counts']['executed_transfers']:parts.append(f"已流用紀錄 {impact['counts']['executed_transfers']} 筆")
         if impact['counts']['locked_plans']:parts.append(f"已鎖定規劃流用 {impact['counts']['locked_plans']} 筆")
-        if impact['cap_blockers']:parts.append('刪除後會使既有經費上限超支')
-        raise ValueError('已有帳務紀錄或經費上限受影響，為保留帳面金流，無法刪除：'+'、'.join(parts)+'。請先檢視相依資料。')
+        if impact['cap_blockers']:parts.append('刪除後其他控管組的額度會不夠用')
+        raise ValueError('這些資料仍有核銷或流用在使用，或刪除後會讓其他控管組不夠用，無法刪除：'+'、'.join(parts)+'。請先調整相關資料。')
     plan_ids=[r['id'] for r in impact['planned_transfers']]
     if plan_ids:
         marks=','.join('?' for _ in plan_ids)
@@ -993,7 +1017,7 @@ def apply_action(a):
             pid=int(a.get('project_id') or 0);require_project(db,pid);ids=sorted({int(x) for x in a.get('ids',[]) if str(x).isdigit()})
             if not ids:raise ValueError('請先選取要刪除的收件人')
             marks=','.join('?' for _ in ids);found={r[0] for r in db.execute(f'SELECT id FROM email_recipients WHERE project_id=? AND id IN ({marks})',(pid,*ids))}
-            if found!=set(ids):raise ValueError('部分收件人已不存在；本次未執行刪除')
+            if found!=set(ids):raise ValueError('部分收件人已不存在。本次沒有刪除資料，請重新整理後再試。')
             db.execute(f'DELETE FROM email_recipients WHERE project_id=? AND id IN ({marks})',(pid,*ids));return {'ok':True,'count':len(ids)}
         if op=='email_logs_delete':
             pid=int(a.get('project_id') or 0);require_project(db,pid)
@@ -1017,8 +1041,8 @@ def apply_action(a):
                 try:
                     import keyring
                     keyring.set_password('project-finance-smtp',smtp_keyring_account(identity),password)
-                except ImportError:raise ValueError('尚未安裝安全憑證套件。請關閉系統後執行 Install-optional-packages.bat 安裝選用套件，再重新啟動。')
-                except Exception as e:raise ValueError(f'無法安全儲存密碼：{e}')
+                except ImportError:raise ValueError('寄件功能需要安全憑證元件。請重新啟動系統並完成選用元件安裝。若仍無法使用，請聯絡維護人員。')
+                except Exception:raise ValueError('無法儲存寄件密碼，請確認 Windows 使用者設定後再試')
             elif clear_password:
                 try:
                     import keyring
@@ -1046,10 +1070,10 @@ def apply_action(a):
             if total_budget<0:raise ValueError('專案經費總額不可小於 0')
             if pid:
                 require_project(db,pid)
-                for erow in db.execute("SELECT id,batch_id,voucher_date FROM expenses WHERE project_id=? AND voided=0",(pid,)):
+                for erow in db.execute("SELECT id,batch_id,voucher_date,source,subject,amount FROM expenses WHERE project_id=? AND voided=0",(pid,)):
                     batch=db.execute("SELECT submitted_date FROM reimbursement_batches WHERE id=?",(erow['batch_id'],)).fetchone() if erow['batch_id'] else None
                     submitted=parse_date(batch['submitted_date'],'登錄日期') if batch else None
-                    try:validate_expense_dates({'start_date':start,'end_date':end},submitted,parse_date(erow['voucher_date'],'憑證日期'),f'既有核銷 #{erow["id"]}')
+                    try:validate_expense_dates({'start_date':start,'end_date':end},submitted,parse_date(erow['voucher_date'],'憑證日期'),f'既有核銷（{erow["source"]}／{erow["subject"]}，{erow["amount"]:,} 元）')
                     except ValueError as exc:raise ValueError(f'執行期間調整後與既有資料衝突：{exc}')
                 for transfer in db.execute("SELECT date,status FROM transfers WHERE project_id=?",(pid,)):
                     if transfer['date']:validate_transfer_date({'start_date':start,'end_date':end},transfer['date'])
@@ -1089,7 +1113,7 @@ def apply_action(a):
                 if oldrow: old_initial=fnum(oldrow['initial'])
                 if oldrow and any(oldrow[k]!=v.get(k,'') for k in ('source','owner','subject','category')):
                     usage=db.execute("SELECT (SELECT COUNT(*) FROM expenses WHERE budget_item_id=?)+(SELECT COUNT(*) FROM transfers WHERE from_budget_item_id=? OR to_budget_item_id=?)",(oldrow['id'],oldrow['id'],oldrow['id'])).fetchone()[0]
-                    if usage: raise ValueError('此預算項目已有核銷或流用紀錄，不能更改識別欄位；請保留原項目並調整金額')
+                    if usage: raise ValueError('這筆預算明細已有核銷或流用，不能更改單位、類別、屬性或科目。請保留原明細並調整金額。')
             source_totals={r['source']:round_amount(r['total']) for r in db.execute("SELECT source,SUM(initial) total FROM budget_items WHERE project_id=? GROUP BY source",(pid,))}
             if oldrow:source_totals[oldrow['source']]=source_totals.get(oldrow['source'],0)-round_amount(oldrow['initial'])
             source_totals[v['source']]=source_totals.get(v['source'],0)+initial
@@ -1106,7 +1130,7 @@ def apply_action(a):
                 db.execute("UPDATE budget_items SET source=?,owner=?,subject=?,category=?,initial=? WHERE id=?",(v['source'],v['owner'],v['subject'],v.get('category',''),initial,int(v['id'])))
             else:
                 existing=db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['owner'],v['subject'],v['category'])).fetchone()
-                if existing: raise ValueError('此預算項目已存在，請在明細中編輯原項目')
+                if existing: raise ValueError('此預算明細已存在，請在明細中編輯原項目')
                 owner_spent=fnum(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND owner=? AND voided=0",(pid,v['owner'])).fetchone()[0])
                 owner_budget=sum(x['budget'] for x in totals(db,pid) if x['owner']==v['owner'])+initial
                 if owner_budget+0.0001<owner_spent: raise ValueError('調整後單位預算低於其已用額度（含待核銷），不能儲存')
@@ -1213,16 +1237,16 @@ def apply_action(a):
                     batch=db.execute('SELECT submitted_date FROM reimbursement_batches WHERE id=?',(row['batch_id'],)).fetchone() if row['batch_id'] else None
                     validate_expense_dates(require_project(db,pid),parse_date(batch['submitted_date'],'登錄日期') if batch else None,parse_date(row['voucher_date'],'憑證日期'),f'核銷項目 #{eid}（{row["owner"]}／{row["subject"]}）')
                     item=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,row['source'],row['owner'],row['subject'],row['category'])).fetchone()
-                    if not item:raise ValueError('復原後找不到對應預算項目，未執行變更')
+                    if not item:raise ValueError('復原後找不到對應預算明細，未執行變更')
                     projrow=require_project(db,pid);plan=min(round_amount(db.execute("SELECT COALESCE(SUM(initial),0) FROM budget_items WHERE project_id=?",(pid,)).fetchone()[0]),round_amount(projrow['total_budget']))
                     plan_used=round_amount(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND voided=0",(pid,)).fetchone()[0])
-                    if plan_used+round_amount(row['amount'])>plan:raise ValueError('復原後會超過全專案核銷上限，未執行變更')
+                    if plan_used+round_amount(row['amount'])>plan:raise LedgerCapError('全專案控管額度',plan_used+round_amount(row['amount'])-plan,'這次沒有復原。請調整金額或預算。')
                     src_budget=round_amount(db.execute("SELECT COALESCE(SUM(initial),0) FROM budget_items WHERE project_id=? AND source=?",(pid,row['source'])).fetchone()[0]);src_used=round_amount(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND source=? AND voided=0",(pid,row['source'])).fetchone()[0])
-                    if src_used+round_amount(row['amount'])>src_budget:raise ValueError('復原後會超過此經費類別預算上限，未執行變更')
+                    if src_used+round_amount(row['amount'])>src_budget:raise LedgerCapError(f'經費類別「{row["source"]}」控管額度',src_used+round_amount(row['amount'])-src_budget,'這次沒有復原。請調整金額或預算。')
                     owner_cap=sum(x['budget'] for x in totals(db,pid) if x['owner']==row['owner']);owner_used=round_amount(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND owner=? AND voided=0",(pid,row['owner'])).fetchone()[0])
-                    if owner_used+round_amount(row['amount'])>owner_cap:raise ValueError('復原後會超過單位核銷上限，未執行變更')
+                    if owner_used+round_amount(row['amount'])>owner_cap:raise LedgerCapError(f'單位「{row["owner"]}」控管額度',owner_used+round_amount(row['amount'])-owner_cap,'這次沒有復原。請調整金額或預算。')
                     item_total=next((x for x in totals(db,pid) if x['id']==item['id']),None)
-                    if item_total and item_total['reserved_out'] and round_amount(row['amount'])>max(0,item_total['balance']-item_total['reserved_out']):raise ValueError(f'復原核銷 #{eid} 會占用規劃流用圈存額度；此明細最多可核銷 {max(0,item_total["balance"]-item_total["reserved_out"]):,} 元')
+                    if item_total and item_total['reserved_out'] and not is_pending_expense({**dict(row),'submitted_date':batch['submitted_date'] if batch else ''}) and item_total['company_balance']-round_amount(row['amount'])<item_total['reserved_out']:raise ValueError(f'科目「{row["subject"]}」的公司帳餘額不足以保留規劃圈存。請先調整規劃流用。')
                     db.execute("UPDATE expenses SET voided=0 WHERE id=?",(eid,))
             if ids and voided:
                 marks=','.join('?' for _ in ids);db.execute(f"UPDATE expenses SET voided=1 WHERE project_id=? AND id IN ({marks})",[pid,*ids])
@@ -1251,7 +1275,7 @@ def apply_action(a):
                 db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,v['source'],v['owner'],v['subject'],v['category']))
                 item=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['owner'],v['subject'],v['category'])).fetchone()
             old=None
-            if v.get('id'): old=db.execute("SELECT amount,voided,owner,source,category,batch_id,budget_item_id FROM expenses WHERE id=? AND project_id=?",(int(v['id']),pid)).fetchone()
+            if v.get('id'): old=db.execute("SELECT amount,voided,owner,source,category,batch_id,budget_item_id,voucher_date FROM expenses WHERE id=? AND project_id=?",(int(v['id']),pid)).fetchone()
             if v.get('id') and not old:raise ValueError('此核銷紀錄已不存在或不屬於目前專案')
             new_batch=v.get('new_batch')
             if new_batch is not None and (not isinstance(new_batch,dict) or v.get('batch_id') or old):raise ValueError('新批次資料不可與既有批次或核銷項目編輯一起提交')
@@ -1263,7 +1287,7 @@ def apply_action(a):
                 batch_id=db.execute('SELECT last_insert_rowid()').fetchone()[0]
             if batch_id:
                 batch=db.execute("SELECT submitted_date FROM reimbursement_batches WHERE id=? AND project_id=?",(batch_id,pid)).fetchone()
-                if not batch:raise ValueError('找不到所屬核銷批次；此批次可能已被刪除，請關閉表單後重新建立批次')
+                if not batch:raise ValueError('找不到這筆核銷所屬的批次。請關閉表單並重新建立批次後再試。')
                 effective_date=parse_date(batch['submitted_date'],'登錄日期')
             else:
                 effective_date=None
@@ -1272,17 +1296,17 @@ def apply_action(a):
                 current_all=round_amount(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND voided=0",(pid,)).fetchone()[0])-(round_amount(old['amount']) if old else 0)
                 project=require_project(db,pid); project_limit=sum(round_amount(x[0]) for x in db.execute("SELECT initial FROM budget_items WHERE project_id=?",(pid,)))
                 hard_plan_limit=round_amount(project['total_budget']); project_limit=min(project_limit,hard_plan_limit)
-                if current_all+total>project_limit: raise ValueError(f'超過全專案核銷上限；目前最多可核銷 {max(0,project_limit-current_all):,} 元')
+                if current_all+total>project_limit: raise LedgerCapError('全專案控管額度',current_all+total-project_limit)
                 source_budget=round_amount(db.execute("SELECT COALESCE(SUM(initial),0) FROM budget_items WHERE project_id=? AND source=?",(pid,v['source'])).fetchone()[0])
                 source_limit=source_budget
                 source_spent=round_amount(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND source=? AND voided=0",(pid,v['source'])).fetchone()[0])
                 if old and not old['voided'] and old['source']==v['source']:source_spent-=round_amount(old['amount'])
-                if source_spent+total>source_limit:raise ValueError(f'{v["source"]}核銷將超過此經費類別的可用額度；目前最多可核銷 {max(0,source_limit-source_spent):,} 元')
+                if source_spent+total>source_limit:raise LedgerCapError(f'經費類別「{v["source"]}」控管額度',source_spent+total-source_limit)
                 owner_spent=fnum(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND owner=? AND voided=0",(pid,v['owner'])).fetchone()[0])
                 if old and not old['voided'] and old['owner']==v['owner']: owner_spent-=fnum(old['amount'])
                 owner_limit=sum(x['budget'] for x in totals(db,pid) if x['owner']==v['owner'])
                 owner_reserved,_=cross_unit_reservations(db,pid);owner_limit-=owner_reserved.get(v['owner'],0)
-                if owner_spent+total>owner_limit: raise ValueError(f'超過此單位核銷上限；目前最多可核銷 {max(0,owner_limit-owner_spent):,.0f} 元')
+                if owner_spent+total>owner_limit: raise LedgerCapError(f'單位「{v["owner"]}」控管額度',owner_spent+total-owner_limit)
                 combo=(v['owner'],v['source'],v['category']);combo_budget=sum(x['budget'] for x in totals(db,pid) if (x['owner'],x['source'],x['category'])==combo)
                 _,combo_reserved=cross_unit_reservations(db,pid);combo_budget-=combo_reserved.get(combo,0)
                 combo_spent=round_amount(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND owner=? AND source=? AND category=? AND voided=0",(pid,*combo)).fetchone()[0])
@@ -1290,12 +1314,11 @@ def apply_action(a):
                 if combo_spent+total>combo_budget:
                     reserved=combo_reserved.get(combo,0)
                     if reserved and combo_spent+total<=combo_budget+reserved:raise ValueError(planned_reservation_message(db,pid,combo,combo_budget+reserved-combo_spent,reserved))
-                    raise ValueError(f'超過單位「{v["owner"]}」／經費類別「{v["source"]}」／經費屬性「{v["category"]}」核銷上限；目前最多可核銷 {max(0,combo_budget-combo_spent):,} 元')
+                    raise LedgerCapError(f'控管組「{v["owner"]}／{v["source"]}／{v["category"]}」',combo_spent+total-combo_budget)
                 item_total=next((x for x in totals(db,pid) if x['id']==item['id']),None)
-                if item_total and item_total['reserved_out']:
-                    prior=round_amount(old['amount']) if old and not old['voided'] and old['budget_item_id']==item['id'] else 0
-                    item_limit=max(0,item_total['balance']-item_total['reserved_out']+prior)
-                    if total>item_limit:raise ValueError(f'此預算明細扣除規劃流用後最多可核銷 {item_limit:,} 元；請先調整或取消規劃流用')
+                if item_total and item_total['reserved_out'] and effective_date and voucher and effective_date<=date.today().isoformat():
+                    prior=round_amount(old['amount']) if old and not old['voided'] and old['budget_item_id']==item['id'] and not is_pending_expense({'submitted_date':effective_date,'voucher_date':old['voucher_date'] or ''}) else 0
+                    if item_total['company_balance']+prior-total<item_total['reserved_out']:raise ValueError(f'科目「{v["subject"]}」的公司帳餘額不足以保留規劃圈存。請先調整規劃流用或金額。')
             if v.get('id'):
                 eid=int(v['id']);db.execute("UPDATE expenses SET batch_id=?,voucher_date=?,owner=?,source=?,subject=?,category=?,budget_item_id=?,amount=?,note=? WHERE id=?",(batch_id,voucher,v['owner'],v['source'],v['subject'],v['category'],item['id'],total,v.get('note',''),eid)); db.execute("DELETE FROM payees WHERE expense_id=?",(eid,))
             else:
@@ -1337,7 +1360,7 @@ def apply_action(a):
             if v['to_subject'] and v['to_category']:
                 mapped=db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND source=? AND subject=? AND category=? LIMIT 1",(pid,v['source'],v['to_subject'],v['to_category'])).fetchone()
                 legacy_same=bool(old and old['source']==v['source'] and old['to_subject']==v['to_subject'] and old['to_category']==v['to_category'])
-                if not mapped and not legacy_same:raise ValueError('本專案尚無此「經費類別＋經費屬性＋預算科目」配對，請先到「預算明細」建立 0 元預算明細後再新增流用')
+                if not mapped and not legacy_same:raise ValueError('本專案尚無相同經費類別、經費屬性及預算科目的預算明細。請先建立 0 元預算明細，再新增流用。')
             if all(v[k] for k in ('source','from_owner','from_subject','from_category','to_owner','to_subject','to_category')) and v['from_owner']==v['to_owner'] and v['from_subject']==v['to_subject'] and v['from_category']==v['to_category']:raise ValueError('流出與流入不可為同一項目')
             if old:db.execute('SAVEPOINT transfer_edit_check');db.execute('DELETE FROM transfers WHERE id=?',(old['id'],))
             out=totals(db,pid);source_complete=all(v[k] for k in ('source','from_owner','from_subject','from_category'));src=None
@@ -1345,8 +1368,8 @@ def apply_action(a):
                 src=next((x for x in out if x['source']==v['source'] and x['owner']==v['from_owner'] and x['subject']==v['from_subject'] and x['category']==v['from_category']),None)
                 if status=='executed' or (amount is not None and amount>0):
                     if not src:raise ValueError('找不到完全相符的流出預算明細')
-                if src and status=='planned' and amount is not None and amount>0 and amount>src['available_balance']:
-                    raise ValueError(f"扣除其他規劃流用後，此預算明細最多可再圈存 {max(0,src['available_balance']):,} 元")
+                if src and status=='planned' and amount is not None and amount>0 and amount>src['transfer_room']:
+                    raise LedgerCapError(f'科目「{v["from_subject"]}」的科目公司帳餘額',amount-src['transfer_room'],'請調整金額或規劃圈存。')
             elif status=='executed':raise ValueError('已流用必須填妥流出預算明細')
             target=None
             if status=='executed':
@@ -1355,10 +1378,7 @@ def apply_action(a):
                     if not a.get('confirm_missing_budget_item'):raise ValueError('流入單位尚無相符的預算明細，請重新儲存並確認建立 0 元預算明細。')
                     db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category']))
                     target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category'])).fetchone()
-                if amount>src['available_balance']:raise ValueError(f"扣除其他規劃流用後，此預算明細最多可再流出 {max(0,src['available_balance']):,} 元")
-                if v['from_owner']!=v['to_owner']:
-                    owner_budget=sum(x['budget'] for x in out if x['owner']==v['from_owner']);owner_spent=sum(x['spent'] for x in out if x['owner']==v['from_owner']);owner_left=owner_budget-owner_spent
-                    if amount>owner_left:raise ValueError(f'流出後會使該單位總經費超支，最多可流出 {max(0,owner_left):,} 元')
+                if amount>src['transfer_room']:raise LedgerCapError(f'科目「{v["from_subject"]}」的科目公司帳餘額',amount-src['transfer_room'],'請調整金額或規劃圈存。')
             if old:
                 columns=list(old.keys());db.execute('INSERT INTO transfers('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',tuple(old))
             from_id=src['id'] if src and source_complete else None;to_id=target['id'] if target and status=='executed' else None
@@ -1372,8 +1392,8 @@ def apply_action(a):
                 overdraws=[]
                 for item in totals(db,pid):
                     before=before_balances.get(item['id'])
-                    if before and item['balance']<before['balance'] and item['balance']<0:
-                        overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['balance'],'before_balance':before['balance'],'after_balance':item['balance']})
+                    if before and item['company_balance']<before['company_balance'] and item['company_balance']<0:
+                        overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['company_balance'],'before_balance':before['company_balance'],'after_balance':item['company_balance']})
                 if overdraws and not a.get('confirm_overdraw'):
                     db.execute('ROLLBACK TO transfer_edit_check');db.execute('RELEASE transfer_edit_check')
                     return {'ok':True,'confirmation_required':True,'overdraws':overdraws}
@@ -1421,7 +1441,7 @@ def apply_action(a):
                         key=(row['source'],row['to_owner'],row['to_subject'],row['to_category']);target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,*key)).fetchone()
                         db.execute("UPDATE transfers SET status='executed',from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(source['id'],target['id'],row['id']))
                         after=next(x for x in totals(db,pid) if x['id']==source['id'])
-                        if after['balance']<0:raise ValueError(f"流出預算明細「{row['from_owner']}／{row['from_subject']}」餘額不足 {abs(after['balance']):,} 元")
+                        if after['company_balance']<0:raise ValueError(f"科目「{row['from_subject']}」的公司帳餘額不夠用，還差 {abs(after['company_balance']):,} 元")
                     except ValueError as e:
                         db.execute('ROLLBACK TO transfer_bulk_execute_item')
                         trial_blocked.append({'id':row['id'],'reason':str(e)})
@@ -1497,7 +1517,7 @@ def apply_action(a):
                     after_items={item['id']:item for item in totals(db,pid)};involved=[]
                     for row in rows:
                         item_id=row['to_budget_item_id'];before=before_items.get(item_id);after=after_items.get(item_id)
-                        if before and after and max(0,before['reserved_out']-before['balance'])<max(0,after['reserved_out']-after['balance']):
+                        if before and after and max(0,before['reserved_out']-before['company_balance'])<max(0,after['reserved_out']-after['company_balance']):
                             involved.append(row['id'])
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
                     reason=f'轉回規劃中會占用流入明細上的其他規劃圈存：{e}'
@@ -1505,8 +1525,8 @@ def apply_action(a):
                 overdraws=[]
                 for item in totals(db,pid):
                     before=before_items.get(item['id'])
-                    if before and item['balance']<before['balance'] and item['balance']<0:
-                        overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['balance'],'before_balance':before['balance'],'after_balance':item['balance']})
+                    if before and item['company_balance']<before['company_balance'] and item['company_balance']<0:
+                        overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['company_balance'],'before_balance':before['company_balance'],'after_balance':item['company_balance']})
                 if overdraws and not a.get('confirm_overdraw'):
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
                     return {'ok':True,'confirmation_required':True,'overdraws':overdraws}
@@ -1526,7 +1546,7 @@ def apply_action(a):
                 if {r['id'] for r in rows}!=set(ids):raise ValueError('部分流用紀錄不存在或不屬於此專案，未執行刪除')
                 for row in rows:validate_transfer_unlocked(row)
                 overdraws=transfer_overdraws(db,pid,ids)
-                if any(x.get('reserved_deficit') for x in overdraws):raise ValueError('刪除所選流用會占用其他規劃紀錄已圈存的額度；請先調整或取消規劃')
+                if any(x.get('reserved_deficit') for x in overdraws):raise ValueError('刪除這些流用會影響其他規劃圈存。請先調整或取消相關規劃。')
                 # Check project/source/unit caps before asking the user to confirm
                 # a budget-item overdraw. SAVEPOINT ensures a normal return from
                 # this action cannot accidentally commit the trial deletion.
@@ -1591,12 +1611,12 @@ def apply_action(a):
                 except sqlite3.IntegrityError: raise ValueError('此選項名稱已存在')
                 if kind=='owner':
                     collision=db.execute("SELECT 1 FROM budget_items a JOIN budget_items b ON a.project_id=b.project_id AND a.source=b.source AND a.subject=b.subject AND a.category=b.category WHERE a.project_id=? AND a.owner=? AND b.owner=? AND a.id<>b.id LIMIT 1",(pid,old['value'],value)).fetchone()
-                    if collision: raise ValueError('更名後會造成重複預算項目，請先整理預算資料')
+                    if collision: raise ValueError('更名後會造成重複預算明細，請先整理預算資料')
                     db.execute("UPDATE budget_items SET owner=? WHERE project_id=? AND owner=?",(value,pid,old['value'])); db.execute("UPDATE expenses SET owner=? WHERE project_id=? AND owner=?",(value,pid,old['value']))
                     db.execute("UPDATE transfers SET from_owner=? WHERE project_id=? AND from_owner=?",(value,pid,old['value'])); db.execute("UPDATE transfers SET to_owner=? WHERE project_id=? AND to_owner=?",(value,pid,old['value']))
                 elif kind=='subject':
                     collision=db.execute("SELECT 1 FROM budget_items a JOIN budget_items b ON a.project_id=b.project_id AND a.source=b.source AND a.owner=b.owner AND a.category=b.category WHERE a.project_id=? AND a.subject=? AND b.subject=? AND a.id<>b.id LIMIT 1",(pid,old['value'],value)).fetchone()
-                    if collision: raise ValueError('更名後會造成重複預算項目，請先整理預算資料')
+                    if collision: raise ValueError('更名後會造成重複預算明細，請先整理預算資料')
                     db.execute("UPDATE budget_items SET subject=? WHERE project_id=? AND subject=?",(value,pid,old['value'])); db.execute("UPDATE expenses SET subject=? WHERE project_id=? AND subject=?",(value,pid,old['value']))
                     db.execute("UPDATE transfers SET from_subject=? WHERE project_id=? AND from_subject=?",(value,pid,old['value'])); db.execute("UPDATE transfers SET to_subject=? WHERE project_id=? AND to_subject=?",(value,pid,old['value'])); db.execute("UPDATE estimate_rules SET subject=? WHERE project_id=? AND subject=?",(value,pid,old['value']))
                 elif kind=='source':
@@ -1635,7 +1655,7 @@ def apply_action(a):
                 source=(r.get('source') or '').strip(); owner=(r.get('owner') or '').strip(); subject=(r.get('subject') or '').strip(); category=(r.get('category') or '').strip()
                 if not source: raise ValueError(f'第 {i} 列經費類別不可空白')
                 if not str(r.get('initial','')).strip(): raise ValueError(f'第 {i} 列初始預算不可空白')
-                if not category: raise ValueError(f'第 {i} 列經費屬性不可空白；請修正匯入檔後重新檢查')
+                if not category: raise ValueError(f'第 {i} 列缺少經費屬性。請修正匯入檔後重新檢查。')
                 if not owner or not subject: raise ValueError(f'第 {i} 列缺少單位或科目')
                 for kind,value in (('source',source),('owner',owner),('subject',subject),('category',category)):
                     if value and not db.execute("SELECT 1 FROM project_options WHERE project_id=? AND kind=? AND value=?",(pid,kind,value)).fetchone(): new_options[kind].add(value)
@@ -1646,7 +1666,7 @@ def apply_action(a):
                 seen.add(key); clean.append((pid,source,owner,subject,category,initial))
             if a.get('mode')=='replace':
                 used=db.execute("SELECT (SELECT COUNT(*) FROM expenses WHERE project_id=?)+(SELECT COUNT(*) FROM transfers WHERE project_id=?)",(pid,pid)).fetchone()[0]
-                if used: raise ValueError('本專案已有核銷或流用紀錄，不能取代預算；請改用新增／逐筆修改')
+                if used: raise ValueError('本專案已有核銷或流用紀錄，不能取代全部預算。請改用新增資料或逐筆修改。')
                 candidate={}
                 for x in clean:candidate[x[1]]=candidate.get(x[1],0)+x[5]
                 check_source_caps(db,pid,candidate)
@@ -1654,12 +1674,12 @@ def apply_action(a):
             else:
                 existing=db.execute("SELECT source,owner,subject,category FROM budget_items WHERE project_id=?",(pid,)).fetchall(); ex={(r['source'],r['owner'],r['subject'],r['category']) for r in existing}
                 dup=[f'{x[1]}/{x[2]}/{x[3]}/{x[4]}' for x in clean if (x[1],x[2],x[3],x[4]) in ex]
-                if dup: raise ValueError('資料庫已存在相同預算項目：'+', '.join(dup[:8])+'。可選擇「取代本專案預算」重新匯入。')
+                if dup: raise ValueError('資料庫已存在相同預算明細：'+', '.join(dup[:8])+'。可選擇「取代本專案預算」重新匯入。')
                 candidate={r['source']:round_amount(r['total']) for r in db.execute("SELECT source,SUM(initial) total FROM budget_items WHERE project_id=? GROUP BY source",(pid,))}
                 for x in clean:candidate[x[1]]=candidate.get(x[1],0)+x[5]
                 check_source_caps(db,pid,candidate)
             if any(new_options.values()) and not a.get('confirm_new_options'):
-                raise ValueError('匯入資料含有尚未建立的經費類別、單位、預算科目或經費屬性；請先在預覽畫面確認新增選項')
+                raise ValueError('匯入資料含有尚未建立的選項。請先在預覽畫面確認新增選項，再重新匯入。')
             for kind,values in new_options.items():
                 db.executemany("INSERT INTO project_options(project_id,kind,value) VALUES(?,?,?)",[(pid,kind,value) for value in sorted(values)])
             db.executemany("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,?)",clean)
@@ -1681,7 +1701,7 @@ def apply_action(a):
             for item in totals(db,pid):
                 owner_limits[item['owner']]=owner_limits.get(item['owner'],0)+round_amount(item['budget'])
                 key=(item['owner'],item['source'],item['category']);combo_limits[key]=combo_limits.get(key,0)+round_amount(item['budget'])
-                item_room[item['id']]=round_amount(item['balance'])-round_amount(item['reserved_out'])
+                item_room[item['id']]=round_amount(item['company_balance'])
                 item_reserved[item['id']]=round_amount(item['reserved_out'])
             source_spent={r['source']:round_amount(r['total']) for r in db.execute("SELECT source,SUM(amount) total FROM expenses WHERE project_id=? AND voided=0 GROUP BY source",(pid,))}
             source_limits={r['source']:round_amount(r['total']) for r in db.execute("SELECT source,SUM(initial) total FROM budget_items WHERE project_id=? GROUP BY source",(pid,))}
@@ -1697,7 +1717,7 @@ def apply_action(a):
                 item=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,source,owner,subject,category)).fetchone()
                 if not item:
                     if not a.get('confirm_missing_budget_items'):
-                        raise ValueError(f'第 {i} 列：找不到經費類別「{source}」、單位「{owner}」、預算科目「{subject}」、經費屬性「{category}」完全相符的預算明細；本批資料未匯入')
+                        raise ValueError(f'第 {i} 列找不到相符的預算明細（{source}／{owner}／{category}／{subject}）。本批資料沒有匯入，請先建立預算明細。')
                     db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,source,owner,subject,category))
                     item=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,source,owner,subject,category)).fetchone()
                     item_room[item['id']]=0
@@ -1709,20 +1729,20 @@ def apply_action(a):
                 if payees and sum(x['amount'] for x in payees)!=total:raise ValueError(f'第 {i} 列付款分配合計必須等於核銷金額')
                 duplicate_key=expense_duplicate_key(submitted,voucher,source,owner,category,subject,total,';'.join(x['name'] for x in payees),str(r.get('note') or ''))
                 if duplicate_key in duplicate_keys and not a.get('confirm_duplicates'):
-                    raise ValueError(f'第 {i} 列疑似重複核銷；請先確認預覽中的重複紀錄，本批資料未匯入')
+                    raise ValueError(f'第 {i} 列可能與既有核銷重複。本批資料沒有匯入，請先檢查預覽中的相同日期、科目與金額。')
                 duplicate_keys.setdefault(duplicate_key,[]).append({'row':i})
-                if all_spent+total>plan_limit:raise ValueError(f'第 {i} 列會超過全專案核銷上限')
-                if source_spent.get(source,0)+total>source_limits.get(source,0):raise ValueError(f'第 {i} 列會超過「{source}」類別的預算上限')
-                if owner_spent.get(owner,0)+total>owner_limits.get(owner,0):raise ValueError(f'第 {i} 列會超過單位「{owner}」核銷上限')
+                if all_spent+total>plan_limit:raise LedgerCapError(f'第 {i} 列全專案控管額度',all_spent+total-plan_limit,'本批資料未匯入。')
+                if source_spent.get(source,0)+total>source_limits.get(source,0):raise LedgerCapError(f'第 {i} 列經費類別「{source}」控管額度',source_spent.get(source,0)+total-source_limits.get(source,0),'本批資料未匯入。')
+                if owner_spent.get(owner,0)+total>owner_limits.get(owner,0):raise LedgerCapError(f'第 {i} 列單位「{owner}」控管額度',owner_spent.get(owner,0)+total-owner_limits.get(owner,0),'本批資料未匯入。')
                 combo=(owner,source,category)
                 if combo_spent.get(combo,0)+total>combo_limits.get(combo,0):
                     reserved=combo_reserved.get(combo,0)
                     if reserved and combo_spent.get(combo,0)+total<=combo_limits.get(combo,0)+reserved:
                         raise ValueError(f'第 {i} 列：'+planned_reservation_message(db,pid,combo,combo_limits.get(combo,0)+reserved-combo_spent.get(combo,0),reserved))
-                    raise ValueError(f'第 {i} 列會超過單位「{owner}」／經費類別「{source}」／經費屬性「{category}」核銷上限')
-                if item_room.get(item['id'],0)<0 or total>max(0,item_room.get(item['id'],0)):
-                    if item_reserved.get(item['id'],0):raise ValueError(f'第 {i} 列會占用規劃流用圈存額度；此預算明細最多可核銷 {max(0,item_room.get(item["id"],0)):,} 元')
-                item_room[item['id']]=item_room.get(item['id'],0)-total
+                    raise LedgerCapError(f'第 {i} 列控管組「{owner}／{source}／{category}」',combo_spent.get(combo,0)+total-combo_limits.get(combo,0),'本批資料未匯入。')
+                is_confirmed=bool(submitted and voucher and submitted<=date.today().isoformat())
+                if is_confirmed and item_reserved.get(item['id'],0) and item_room.get(item['id'],0)-total<item_reserved[item['id']]:raise ValueError(f'第 {i} 列會占用科目「{subject}」的規劃圈存。請先調整規劃流用。')
+                if is_confirmed:item_room[item['id']]=item_room.get(item['id'],0)-total
                 all_spent+=total;source_spent[source]=source_spent.get(source,0)+total;owner_spent[owner]=owner_spent.get(owner,0)+total
                 combo_spent[combo]=combo_spent.get(combo,0)+total
                 prepared.append((i,description,submitted,voucher,owner,source,subject,category,item['id'],total,str(r.get('note') or ''),payees))
@@ -1744,35 +1764,35 @@ def apply_action(a):
             option_kinds={'source':'source','from_owner':'owner','to_owner':'owner','from_subject':'subject','to_subject':'subject','from_category':'category','to_category':'category'}
             for i,r in enumerate(rows,1):
                 r=dict(r)
-                if not all(str(r.get(k,'')).strip() for k in required):raise ValueError(f'第 {i} 列有必填欄位空白；本批資料未匯入')
-                date=validate_transfer_date(require_project(db,pid),r['date']);amount=input_amount(r['amount'],f'第 {i} 列流用金額')
-                if amount<=0:raise ValueError(f'第 {i} 列金額必須大於 0；本批資料未匯入')
-                r['date']=date;r['amount']=amount
+                if not all(str(r.get(k,'')).strip() for k in required):raise ValueError(f'第 {i} 列有必填欄位空白。本批資料沒有匯入，請補齊欄位後再試。')
+                transfer_date=validate_transfer_date(require_project(db,pid),r['date']);amount=input_amount(r['amount'],f'第 {i} 列流用金額')
+                if amount<=0:raise ValueError(f'第 {i} 列金額必須大於 0。本批資料沒有匯入，請修正金額後再試。')
+                r['date']=transfer_date;r['amount']=amount
                 duplicate_key=transfer_duplicate_key(r)
                 if duplicate_key in duplicate_keys and not a.get('confirm_duplicates'):
-                    raise ValueError(f'第 {i} 列疑似重複流用；請先確認預覽中的重複紀錄，本批資料未匯入')
+                    raise ValueError(f'第 {i} 列可能與既有流用重複。本批資料沒有匯入，請先檢查預覽中的相同日期、科目與金額。')
                 duplicate_keys.setdefault(duplicate_key,[]).append({'row':i})
                 for key,kind in option_kinds.items():require_project_option(db,pid,kind,r[key],f'第 {i} 列選項')
-                if r['from_category']!=r['to_category']:raise ValueError(f'第 {i} 列流出與流入經費屬性不同；本批資料未匯入')
-                if (r['source'],r['to_category'],r['to_subject']) not in allowed_target_pairs:raise ValueError(f'第 {i} 列在本專案預算明細中找不到相同經費類別、經費屬性及預算科目的配對；請先建立預算明細，本批資料未匯入')
-                if r['from_owner']==r['to_owner'] and r['from_subject']==r['to_subject'] and r['from_category']==r['to_category']:raise ValueError(f'第 {i} 列流出與流入不可為同一預算項目；本批資料未匯入')
+                if r['from_category']!=r['to_category']:raise ValueError(f'第 {i} 列流出與流入經費屬性不同。本批資料沒有匯入，請修正資料後再試。')
+                if (r['source'],r['to_category'],r['to_subject']) not in allowed_target_pairs:raise ValueError(f'第 {i} 列找不到相符的流入預算明細。本批資料沒有匯入，請先建立預算明細。')
+                if r['from_owner']==r['to_owner'] and r['from_subject']==r['to_subject'] and r['from_category']==r['to_category']:raise ValueError(f'第 {i} 列的流出與流入是同一筆預算明細。本批資料沒有匯入，請修正流入資料。')
                 out=next((x for x in totals(db,pid) if x['source']==r['source'] and x['owner']==r['from_owner'] and x['subject']==r['from_subject'] and x['category']==r['from_category']),None)
-                if not out:raise ValueError(f'第 {i} 列找不到流出預算項目；本批資料未匯入')
-                if amount>round_amount(out['available_balance']):raise ValueError(f'第 {i} 列扣除規劃流用後，流出最多可用 {max(0,round_amount(out["available_balance"])):,} 元；本批資料未匯入')
+                if not out:raise ValueError(f'第 {i} 列找不到流出預算明細。本批資料沒有匯入，請先建立預算明細。')
+                if amount>round_amount(out['transfer_room']):raise LedgerCapError(f'第 {i} 列科目「{r["from_subject"]}」的科目公司帳餘額',amount-round_amount(out['transfer_room']),'本批資料未匯入。請調整流用金額或規劃圈存。')
                 if r['from_owner']!=r['to_owner']:
                     owner_rows=[x for x in totals(db,pid) if x['owner']==r['from_owner']];owner_left=sum(round_amount(x['budget'])-round_amount(x['spent']) for x in owner_rows)
-                    if amount>owner_left:raise ValueError(f'第 {i} 列會超過「{r["from_owner"]}」單位可控經費餘額；本批資料未匯入')
+                    if amount>owner_left:raise LedgerCapError(f'第 {i} 列單位「{r["from_owner"]}」控管額度',amount-owner_left,'本列沒有匯入。')
                 target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,r['source'],r['to_owner'],r['to_subject'],r['to_category'])).fetchone()
                 if not target:
                     if not a.get('confirm_missing_budget_items'):raise ValueError('流入單位尚無相符的預算明細，請重新匯入並確認建立 0 元預算明細。')
                     db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,r['source'],r['to_owner'],r['to_subject'],r['to_category']))
                     created_budget_count+=1
                     target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,r['source'],r['to_owner'],r['to_subject'],r['to_category'])).fetchone()
-                db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,from_budget_item_id,to_budget_item_id,amount,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(pid,date,r['source'],r['from_owner'],r['from_subject'],r['from_category'],r['to_owner'],r['to_subject'],r['to_category'],out['id'],target['id'],amount,str(r.get('note') or '').strip()))
+                db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,from_budget_item_id,to_budget_item_id,amount,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(pid,transfer_date,r['source'],r['from_owner'],r['from_subject'],r['from_category'],r['to_owner'],r['to_subject'],r['to_category'],out['id'],target['id'],amount,str(r.get('note') or '').strip()))
             validate_ledger_caps(db,pid)
             validate_reserved_funding(db,pid)
             return {'ok':True,'count':len(rows),'created_budget_count':created_budget_count}
-    raise ValueError('不支援的操作')
+    raise ValueError('系統無法辨識這個操作，請重新整理後再試。')
 
 
 BUDGET_IMPORT_HEADERS={'經費類別':'source','單位':'owner','經費屬性':'category','預算科目':'subject','初始預算':'initial'}
@@ -1804,7 +1824,7 @@ def validate_import_headers(parsed, file_name, mapping):
         seen_headers.add(header)
         if header not in mapping:
             available='、'.join(mapping.keys())
-            errors.append(f'{file_name}：無法識別欄位「{header}」，可用欄名：{available}')
+            errors.append(f'{file_name}：無法單位、類別、屬性或科目「{header}」，可用欄名：{available}')
     for row_index,cells in zip(parsed.row_numbers,parsed.row_cells):
         if any(str(value or '').strip() for value in cells[len(headers):]):errors.append(f'{file_name} 第 {row_index} 列：欄位數多於表頭')
     return errors
@@ -2049,16 +2069,36 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             key=(x['source'],x.get('category','') or '未分類',x['subject'])
             g=owner_group.setdefault(key,{'budget':0,'incoming':0,'outgoing':0,'confirmed':0,'pending':0,'reserved':0})
             g['pending' if is_pending_expense(x) else 'confirmed']+=round_amount(x['amount'])
+        owner_control_available={(source,category):sum(g['budget']-g['confirmed']-g['pending']-g['reserved'] for (s,c,_),g in owner_group.items() if (s,c)==(source,category)) for source,category,_ in owner_group}
+        def owner_subject_available(source,category,g):
+            subject_available=g['budget']-g['confirmed']-g['pending']-g['reserved']
+            shared=owner_control_available.get((source,category),subject_available)
+            return '與同控管組共用，見小計' if subject_available>shared else subject_available
         if reconciliation:
             owner_rows=[[source,category,subject,g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for (source,category,subject),g in sorted(owner_group.items())]
         else:
-            owner_rows=[[source,category,subject,g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],g['budget']-g['confirmed']-g['pending']-g['reserved'],execution_percent(g['confirmed']+g['pending'],g['budget'])] for (source,category,subject),g in sorted(owner_group.items())]
+            owner_rows=[[source,category,subject,g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],owner_subject_available(source,category,g),execution_percent(g['confirmed']+g['pending'],g['budget'])] for (source,category,subject),g in sorted(owner_group.items())]
+            with_subtotals=[];current=None;subtotal={}
+            def flush_subtotal(key,values):
+                if key is None:return
+                available=values['budget']-values['confirmed']-values['pending']-values['reserved']
+                with_subtotals.append([f'控管組小計（{owner}／{key[0]}／{key[1]}）','','',values['budget'],values['incoming'],values['outgoing'],values['confirmed'],values['pending'],values['budget']-values['confirmed']-values['pending'],available,''])
+            for row in owner_rows:
+                key=(row[0],row[1])
+                if current is not None and key!=current:flush_subtotal(current,subtotal);subtotal={}
+                current=key
+                with_subtotals.append(row)
+                record=owner_group[(row[0],row[1],row[2])]
+                for column in ('budget','incoming','outgoing','confirmed','pending','reserved'):subtotal[column]=subtotal.get(column,0)+record[column]
+            flush_subtotal(current,subtotal);owner_rows=with_subtotals
         owner_sums={k:sum(g[k] for g in owner_group.values()) for k in ('budget','incoming','outgoing','confirmed','pending','reserved')}
+        owner_cross_reserved=sum(round_amount(t.get('amount') or 0) for t in transfers if t.get('status')=='planned' and t.get('from_owner')==owner and t.get('to_owner')!=owner and t.get('from_budget_item_id') and round_amount(t.get('amount') or 0)>0)
+        owner_available=owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending']-owner_cross_reserved
         if reconciliation:
             owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['budget']-owner_sums['confirmed'],execution_percent(owner_sums['confirmed'],owner_sums['budget'])])
             add(f'{owner[:20]}_經費',['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','對帳餘額','執行率（%）'],owner_rows)
         else:
-            owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['pending'],owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending'],owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending']-owner_sums['reserved'],execution_percent(owner_sums['confirmed']+owner_sums['pending'],owner_sums['budget'])])
+            owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['pending'],owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending'],owner_available,execution_percent(owner_sums['confirmed']+owner_sums['pending'],owner_sums['budget'])])
             add(f'{owner[:20]}_經費',['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）'],owner_rows)
         owner_e=sorted((x for x in expenses if x['owner']==owner and (not reconciliation or (not x['voided'] and not is_pending_expense(x)))),key=expense_sort_key)
         owner_expense_headers=['登錄日期','憑證日期','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註']
@@ -2071,7 +2111,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         add(f'{owner[:20]}_流用紀錄',owner_transfer_headers,owner_transfer_rows)
     if include_overall or selected_owners:
         if reconciliation:add('餘額說明',['名詞','說明'],[['對帳餘額','流用後預算扣除已核銷後的金額。']])
-        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額，不考慮規劃中流用。'],['可用餘額','帳面餘額再扣除規劃中流用已保留的金額，代表目前實際還能核銷或流出的金額。']])
+        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額。'],['科目公司帳餘額','流用後預算扣除已核銷，不扣待核銷。流用流出依此金額扣除該科目其他規劃圈存。'],['控管組共用可用','控管組預算扣除已核銷、待核銷及規劃圈存後的共用額度。科目列可用金額高於控管組共用額度時，請看控管組小計。']])
     return project,result
 
 
@@ -2184,7 +2224,7 @@ def email_report_data(project_id,data=None):
             batch=batches.get(x.get('batch_id')) or {};state='作廢' if x['voided'] else ('待核銷' if is_pending_expense(x) else '已核銷')
             details.append({'id':x['id'],'submitted_date':x.get('submitted_date') or '', 'voucher_date':x.get('voucher_date') or '', 'state':state,'source':x['source'],'subject':x['subject'],'amount':round_amount(x['amount']),'batch_description':batch.get('description') or '', 'note':x.get('note') or '', 'payees':'；'.join(z['name'] for z in data['payees'].get(str(x['id']),[])), 'payee_amounts':'；'.join(str(round_amount(z['amount'])) for z in data['payees'].get(str(x['id']),[]))})
         details.sort(key=lambda x:(0 if x['state']=='待核銷' else (2 if x['state']=='作廢' else 1),x['submitted_date'] or '9999-12-31',x['id']))
-        unit_reserved=sum(round_amount(x.get('reserved_out') or 0) for x in ub)
+        unit_reserved=sum(round_amount(t.get('amount') or 0) for t in data['transfers'] if t['project_id']==project_id and t.get('status')=='planned' and t.get('from_owner')==unit and t.get('to_owner')!=unit and t.get('from_budget_item_id') and round_amount(t.get('amount') or 0)>0)
         unit_reports.append({'name':unit,'budget':budget,'confirmed':confirmed,'pending':pending,'book_balance':budget-confirmed-pending,'available':budget-confirmed-pending-unit_reserved,'rate':execution_ratio(confirmed,budget),'summary':summary,'details':details})
     # Match the project total used by the shared export summary: sum the
     # allocated, flow-adjusted budget rows rather than the project ceiling.
@@ -2196,13 +2236,13 @@ def email_report_data(project_id,data=None):
 
 def load_monthly_template():
     template_path=TEMPLATE_DIR/'monthly_email.html'
-    if not template_path.exists():raise ValueError('找不到信件範本 src/templates/monthly_email.html')
+    if not template_path.exists():raise ValueError('系統檔案缺少，請重新安裝或聯絡維護人員')
     return template_path.read_text(encoding='utf-8')
 
 
 def email_summary_html(report, included_units=None, show_unit_rows=False, unit_only=None):
     p=report['project'];unit_rows=''
-    balance_note='<p class="balance-note">帳面餘額：流用後預算扣除已核銷與待核銷，不考慮規劃中流用。可用餘額：帳面餘額再扣除規劃中流用已保留的金額，代表目前實際還能核銷或流出的金額。</p>'
+    balance_note='<p class="balance-note">帳面餘額：流用後預算扣除已核銷與待核銷。單位可用額度：帳面餘額再扣除跨單位規劃圈存。控管組內的核銷與流用仍受該組共用額度限制。</p>'
     if unit_only:
         u=next(x for x in report['units'] if x['name']==unit_only)
         unit_rows=f'<table><tbody><tr><th>單位</th><td>{escape(u["name"])}</td></tr><tr><th>流用後預算</th><td>{u["budget"]:,}</td></tr><tr><th>已核銷</th><td>{u["confirmed"]:,}</td></tr><tr><th>待核銷</th><td>{u["pending"]:,}</td></tr><tr><th>預估核銷合計</th><td>{u["confirmed"]+u["pending"]:,}</td></tr><tr><th>帳面餘額</th><td>{u["book_balance"]:,}</td></tr><tr><th>可用餘額</th><td>{u["available"]:,}</td></tr></tbody></table>'
@@ -2312,14 +2352,14 @@ def send_email(config,to_address,subject,html_body,attachments=None):
         raise ValueError(f'SMTP 帳號驗證遭拒（回應碼 {e.smtp_code}）：{response}。請確認帳號、密碼類型，以及郵件服務是否允許 SMTP 登入。') from e
     except smtplib.SMTPServerDisconnected as e:
         detail=str(e).strip() or '伺服器未提供其他說明'
-        raise ValueError(f'{phase}階段連線中斷：{detail}。請核對伺服器、連接埠與安全方式。') from e
+        raise ValueError(f'{phase}郵件連線中斷，請確認郵件伺服器、連接埠與安全方式。詳細資訊：{detail}') from e
     except smtplib.SMTPResponseException as e:
         response=e.smtp_error.decode('utf-8','replace') if isinstance(e.smtp_error,bytes) else str(e.smtp_error)
-        raise ValueError(f'{phase}失敗（SMTP 回應碼 {e.smtp_code}）：{response}') from e
+        raise ValueError(f'{phase}郵件作業失敗，請確認郵件伺服器設定。詳細資訊（SMTP 回應碼 {e.smtp_code}）：{response}') from e
     except ssl.SSLError as e:
-        raise ValueError(f'{phase}失敗（TLS/SSL）：{e}') from e
+        raise ValueError(f'{phase}郵件連線安全設定失敗，請檢查 TLS/SSL 設定。詳細資訊：{e}') from e
     except (TimeoutError, OSError) as e:
-        raise ValueError(f'{phase}失敗（網路連線）：{e}') from e
+        raise ValueError(f'{phase}無法連接郵件伺服器，請確認網路與伺服器設定。詳細資訊：{e}') from e
     finally:
         if server is not None:
             try:server.quit()
@@ -2636,14 +2676,14 @@ class Handler(BaseHTTPRequestHandler):
                 with connect() as db:
                     project=require_project(db,pid);base_items=totals(db,pid);owner_res,combo_res=cross_unit_reservations(db,pid)
                     project_left=min(round_amount(project['total_budget']),sum(round_amount(x['initial']) for x in base_items))-sum(x['spent'] for x in base_items)
-                    source_left={};owner_left={};combo_left={}
+                    source_left={};owner_left={};combo_left={};company_room={(x['source'],x['owner'],x['subject'],x['category']):round_amount(x['company_balance']) for x in base_items};item_reserved={(x['source'],x['owner'],x['subject'],x['category']):round_amount(x['reserved_out']) for x in base_items}
                     for x in base_items:
                         source_left[x['source']]=source_left.get(x['source'],0)+round_amount(x['initial'])-x['spent']
                         owner_left[x['owner']]=owner_left.get(x['owner'],0)+x['budget']-x['spent']
                         key=(x['owner'],x['source'],x['category']);combo_left[key]=combo_left.get(key,0)+x['budget']-x['spent']
                     for k,v in owner_res.items():owner_left[k]=owner_left.get(k,0)-v
                     for k,v in combo_res.items():combo_left[k]=combo_left.get(k,0)-v
-                rows=[];names=[];errors=[];warnings=[];duplicates=[]
+                rows=[];names=[];errors=[];warnings=[];duplicates=[];company_balance_warnings=[]
                 with connect() as db:duplicate_keys=existing_expense_duplicates(db,pid)
                 for f in payload.get('files',[]):
                     names.append(f['name'])
@@ -2677,32 +2717,41 @@ class Handler(BaseHTTPRequestHandler):
                                     source=str(row.get('source') or '').strip();owner=str(row.get('owner') or '').strip();subject=str(row.get('subject') or '').strip();category=str(row.get('category') or '').strip()
                                     warnings.append(f'{f["name"]} 第 {i} 列：找不到經費類別「{source}」、單位「{owner}」、預算科目「{subject}」、經費屬性「{category}」完全相符的預算明細。')
                                 source=str(row.get('source') or '').strip();owner=str(row.get('owner') or '').strip();category=str(row.get('category') or '').strip();combo=(owner,source,category)
-                                if total>project_left:raise ValueError(f'超過全專案核銷上限；目前最多可核銷 {max(0,project_left):,} 元')
-                                if total>source_left.get(source,0):raise ValueError(f'超過「{source}」經費類別上限；目前最多可核銷 {max(0,source_left.get(source,0)):,} 元')
-                                if total>owner_left.get(owner,0):raise ValueError(f'超過單位「{owner}」核銷上限；目前最多可核銷 {max(0,owner_left.get(owner,0)):,} 元')
+                                if total>project_left:raise LedgerCapError('全專案控管額度',total-project_left,'本列不能匯入。')
+                                if total>source_left.get(source,0):raise LedgerCapError(f'經費類別「{source}」控管額度',total-source_left.get(source,0),'本列不能匯入。')
+                                if total>owner_left.get(owner,0):raise LedgerCapError(f'單位「{owner}」控管額度',total-owner_left.get(owner,0),'本列不能匯入。')
                                 if total>combo_left.get(combo,0):
                                     reserved=combo_res.get(combo,0)
                                     if reserved and total<=combo_left.get(combo,0)+reserved:
                                         with connect() as detail_db:raise ValueError(planned_reservation_message(detail_db,pid,combo,combo_left.get(combo,0)+reserved,reserved))
-                                    raise ValueError(f'超過單位「{owner}」／經費類別「{source}」／經費屬性「{category}」核銷上限；目前最多可核銷 {max(0,combo_left.get(combo,0)):,} 元')
-                                project_left-=total;source_left[source]=source_left.get(source,0)-total;owner_left[owner]=owner_left.get(owner,0)-total;combo_left[combo]=combo_left.get(combo,0)-total
+                                    raise LedgerCapError(f'控管組「{owner}／{source}／{category}」',total-combo_left.get(combo,0),'本列不能匯入。')
                                 subject=str(row.get('subject') or '').strip();note=str(row.get('note') or '')
+                                confirmed=bool(submitted and voucher and submitted<=date.today().isoformat())
+                                company_key=(source,owner,subject,category);company_after=company_room.get(company_key,0)-(total if confirmed else 0)
+                                if confirmed and item_reserved.get(company_key,0)>0 and company_after<item_reserved[company_key]:raise ValueError(f'科目「{subject}」的公司帳餘額不足以保留規劃圈存。請先調整規劃流用。')
+                                project_left-=total;source_left[source]=source_left.get(source,0)-total;owner_left[owner]=owner_left.get(owner,0)-total;combo_left[combo]=combo_left.get(combo,0)-total
+                                if confirmed and company_after<0:company_balance_warnings.append({'file':f['name'],'row':i,'owner':owner,'source':source,'category':category,'subject':subject,'after':company_after})
+                                if confirmed:company_room[company_key]=company_after
                                 duplicate_key=expense_duplicate_key(submitted,voucher,source,owner,category,subject,total,';'.join(x['name'] for x in payees),note)
                                 matches=list(duplicate_keys.get(duplicate_key,[]))
                                 if matches:duplicates.append({'row':len(rows)+1,'matches':matches})
                                 duplicate_keys.setdefault(duplicate_key,[]).append({'file':f['name'],'row':i})
-                                rows.append({'_file':f['name'],'_row_number':i,'batch_description':str(row.get('batch_description') or '').strip(),'submitted_date':submitted,'voucher_date':voucher,'source':source,'owner':owner,'subject':subject,'category':category,'amount':total,'note':note,'payees':payees,'missing_budget_item':missing_budget_item,'duplicate_matches':matches})
+                                rows.append({'_file':f['name'],'_row_number':i,'batch_description':str(row.get('batch_description') or '').strip(),'submitted_date':submitted,'voucher_date':voucher,'source':source,'owner':owner,'subject':subject,'category':category,'amount':total,'note':note,'payees':payees,'missing_budget_item':missing_budget_item,'company_balance_after':company_after if confirmed else company_room.get(company_key,0),'duplicate_matches':matches})
                             except Exception as e:errors.append(f"{f['name']} 第 {i} 列：{e}")
                     except Exception as e:errors.append(f"{f['name']}：{e}")
-                self.send(200,json.dumps({'rows':rows,'filenames':names,'errors':errors,'warnings':warnings,'duplicates':duplicates},ensure_ascii=False));return
+                self.send(200,json.dumps({'rows':rows,'filenames':names,'errors':errors,'warnings':warnings,'company_balance_warnings':company_balance_warnings,'duplicates':duplicates},ensure_ascii=False));return
             elif self.path=='/api/preview-transfers':
                 payload=json.loads(raw.decode('utf-8'));mapped=TRANSFER_IMPORT_HEADERS
                 pid=int(payload.get('project_id',0));rows=[];names=[];errors=[];duplicates=[]
                 with connect() as db:
                     require_project(db,pid);project_totals=totals(db,pid);options={k:{x[0] for x in db.execute("SELECT value FROM project_options WHERE project_id=? AND kind=?",(pid,k))} for k in ('source','owner','subject','category')}
-                    owner_spent={};owner_budget={}
+                    owner_spent={};owner_budget={};combo_room={}
                     for x in project_totals:
                         owner_spent[x['owner']]=owner_spent.get(x['owner'],0)+round_amount(x['spent']);owner_budget[x['owner']]=owner_budget.get(x['owner'],0)+round_amount(x['budget'])
+                        combo=(x['owner'],x['source'],x['category']);combo_room[combo]=combo_room.get(combo,0)+round_amount(x['budget'])-round_amount(x['spent'])
+                    owner_res,combo_res=cross_unit_reservations(db,pid)
+                    for key,value in combo_res.items():combo_room[key]=combo_room.get(key,0)-value
+                    owner_room={owner:owner_budget.get(owner,0)-owner_spent.get(owner,0)-owner_res.get(owner,0) for owner in owner_budget}
                     budget_map={(x['source'],x['owner'],x['subject'],x['category']):dict(x) for x in project_totals};initial_budget_keys=set(budget_map);allowed_target_pairs={(x['source'],x['category'],x['subject']) for x in project_totals};seen=existing_transfer_duplicates(db,pid)
                     for f in payload.get('files',[]):
                         names.append(f['name'])
@@ -2728,25 +2777,30 @@ class Handler(BaseHTTPRequestHandler):
                                     for key,label in [('source','經費類別'),('from_owner','流出單位'),('to_owner','流入單位'),('from_subject','流出預算科目'),('to_subject','流入預算科目'),('from_category','流出經費屬性'),('to_category','流入經費屬性')]:
                                         if r[key] not in options[option_kind.get(key,key)]:raise ValueError(f'{label}不是本專案已建立的選項')
                                     if r['from_category']!=r['to_category']:raise ValueError('流出與流入經費屬性必須相同')
-                                    if (r['source'],r['to_category'],r['to_subject']) not in allowed_target_pairs:raise ValueError('本專案預算明細中沒有相同經費類別、經費屬性及預算科目的配對，請先建立預算明細')
-                                    if r['from_owner']==r['to_owner'] and r['from_subject']==r['to_subject'] and r['from_category']==r['to_category']:raise ValueError('流出與流入不可為同一預算項目')
+                                    if (r['source'],r['to_category'],r['to_subject']) not in allowed_target_pairs:raise ValueError('本專案找不到相同經費類別、經費屬性及預算科目的流入明細。請先建立預算明細。')
+                                    if r['from_owner']==r['to_owner'] and r['from_subject']==r['to_subject'] and r['from_category']==r['to_category']:raise ValueError('流出與流入不可為同一預算明細')
                                     key=(r['date'],r['source'],r['from_owner'],r['from_subject'],r['from_category'],r['to_owner'],r['to_subject'],r['to_category'],amount,str(r.get('note') or '').strip())
                                     out=budget_map.get((r['source'],r['from_owner'],r['from_subject'],r['from_category']))
-                                    if not out:raise ValueError('找不到流出預算項目')
-                                    if amount>round_amount(out.get('available_balance',out['balance'])):raise ValueError(f"扣除規劃圈存後流出超過可用餘額，目前最多可流出 {max(0,round_amount(out.get('available_balance',out['balance']))):,} 元")
+                                    if not out:raise ValueError('找不到流出預算明細')
+                                    detail_room=round_amount(out['transfer_room'])
+                                    if amount>detail_room:raise LedgerCapError(f'第 {rownum} 列科目「{r["from_subject"]}」的科目公司帳餘額',amount-detail_room,'本批資料不能匯入。請調整流用金額或規劃圈存。')
+                                    from_combo=(r['from_owner'],r['source'],r['from_category']);to_combo=(r['to_owner'],r['source'],r['to_category'])
+                                    if from_combo!=to_combo and amount>combo_room.get(from_combo,0):raise ValueError(f"控管組「{r['from_owner']}／{r['source']}／{r['from_category']}」不夠用，還差 {amount-max(0,combo_room.get(from_combo,0)):,} 元")
                                     if r['from_owner']!=r['to_owner']:
-                                        left=owner_budget.get(r['from_owner'],0)-owner_spent.get(r['from_owner'],0)
-                                        if amount>left:raise ValueError(f'流出後會超過「{r["from_owner"]}」單位可控經費餘額')
+                                        left=owner_room.get(r['from_owner'],0)
+                                        if amount>left:raise LedgerCapError(f'第 {rownum} 列單位「{r["from_owner"]}」控管額度',amount-left,'本列不能匯入。')
                                     matches=list(seen.get(key,[]))
                                     is_duplicate=bool(matches)
                                     if is_duplicate:duplicates.append({'row':len(rows)+1,'matches':matches})
                                     seen.setdefault(key,[]).append({'file':f['name'],'row':rownum})
-                                    out['budget']=round_amount(out['budget'])-amount;out['balance']=round_amount(out['balance'])-amount;out['available_balance']=round_amount(out.get('available_balance',out['balance']))-amount
+                                    out['budget']=round_amount(out['budget'])-amount;out['balance']=round_amount(out['balance'])-amount;out['company_balance']=round_amount(out['company_balance'])-amount;out['available_balance']=round_amount(out['balance'])-round_amount(out['reserved_out']);out['transfer_room']=round_amount(out['company_balance'])-round_amount(out['reserved_out'])
                                     target_key=(r['source'],r['to_owner'],r['to_subject'],r['to_category']);target=budget_map.get(target_key);r['missing_budget_item']=target_key not in initial_budget_keys
                                     if target:
-                                        target['budget']=round_amount(target['budget'])+amount;target['balance']=round_amount(target['balance'])+amount;target['available_balance']=round_amount(target['balance'])-round_amount(target.get('reserved_out',0))
+                                        target['budget']=round_amount(target['budget'])+amount;target['balance']=round_amount(target['balance'])+amount;target['company_balance']=round_amount(target['company_balance'])+amount;target['available_balance']=round_amount(target['balance'])-round_amount(target.get('reserved_out',0));target['transfer_room']=round_amount(target['company_balance'])-round_amount(target.get('reserved_out',0))
                                     else:
-                                        budget_map[target_key]={'source':r['source'],'owner':r['to_owner'],'subject':r['to_subject'],'category':r['to_category'],'budget':amount,'balance':amount,'available_balance':amount,'reserved_out':0,'spent':0,'id':None}
+                                        budget_map[target_key]={'source':r['source'],'owner':r['to_owner'],'subject':r['to_subject'],'category':r['to_category'],'budget':amount,'balance':amount,'company_balance':amount,'available_balance':amount,'transfer_room':amount,'reserved_out':0,'spent':0,'id':None}
+                                    if from_combo!=to_combo:combo_room[from_combo]=combo_room.get(from_combo,0)-amount;combo_room[to_combo]=combo_room.get(to_combo,0)+amount
+                                    if r['from_owner']!=r['to_owner']:owner_room[r['from_owner']]=owner_room.get(r['from_owner'],0)-amount;owner_room[r['to_owner']]=owner_room.get(r['to_owner'],0)+amount
                                     owner_budget[r['from_owner']]=owner_budget.get(r['from_owner'],0)-(amount if r['from_owner']!=r['to_owner'] else 0);owner_budget[r['to_owner']]=owner_budget.get(r['to_owner'],0)+(amount if r['from_owner']!=r['to_owner'] else 0)
                                     r['amount']=amount;r['note']=str(r.get('note') or '').strip();r['duplicate']=is_duplicate;r['duplicate_matches']=matches
                                     rows.append(r)
@@ -2763,7 +2817,7 @@ class Handler(BaseHTTPRequestHandler):
                         check.execute('PRAGMA query_only=ON')
                         integrity=check.execute('PRAGMA integrity_check').fetchone()[0]
                         tables={r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                        if integrity!='ok' or not {'projects','budget_items','expenses','transfers'}.issubset(tables):raise ValueError('備份檔不是有效的經費資料庫')
+                        if integrity!='ok' or not {'projects','budget_items','expenses','transfers'}.issubset(tables):raise ValueError('這個檔案不是有效的經費管理備份。請選擇由系統匯出的備份檔。')
                         issues=backup_ledger_issues(check)
                     finally:check.close()
                     if issues and not payload.get('confirm_ledger_issues'):
@@ -2777,7 +2831,7 @@ class Handler(BaseHTTPRequestHandler):
                         else:DB_PATH.unlink(missing_ok=True)
                         raise
                 except (sqlite3.DatabaseError,ValueError,KeyError,binascii.Error,OSError) as e:
-                    if isinstance(e,sqlite3.DatabaseError):raise ValueError('備份檔無法讀取或不是有效的經費資料庫') from e
+                    if isinstance(e,sqlite3.DatabaseError):raise ValueError('無法讀取這個備份檔。請確認檔案完整，或重新選擇系統匯出的備份檔。') from e
                     if isinstance(e,(KeyError,binascii.Error)):raise ValueError('備份檔格式不正確或缺少資料內容') from e
                     if isinstance(e,OSError):raise ValueError('資料庫檔案目前無法替換，請關閉其他使用中的系統視窗後重試') from e
                     raise
