@@ -355,8 +355,42 @@ function transferFilters(){const key=`transferFilters:${S.project}`,defaults={so
 function searchTransfers(){const filters={source:$('#transferFilterSource')?.value||'',from_owner:$('#transferFilterFrom')?.value||'',to_owner:$('#transferFilterTo')?.value||'',q:$('#transferSearch')?.value||'',status:S.transferStatus||'all'};localStorage.setItem(`transferFilters:${S.project}`,JSON.stringify(filters));let pages={};try{pages=JSON.parse(localStorage.getItem('budgetTablePages')||'{}')}catch{}pages[`${S.project}:transfers:locked`]=1;localStorage.setItem('budgetTablePages',JSON.stringify(pages));render()}
 function setTransferStatus(status){S.transferStatus=status;localStorage.setItem(`transferFilters:${S.project}`,JSON.stringify({...transferFilters(),status}));render()}
 async function bulkTransferLock(lock){const ids=selectedIds('transfer-select');if(!ids.length){toast('請先勾選流用紀錄');return}if(!lock){const count=(S.data.transfers||[]).filter(x=>ids.includes(Number(x.id))&&x.locked).length;if(!count){toast('所選紀錄沒有已鎖定項目');return}if(!confirm(`將解鎖 ${count} 筆流用紀錄，解鎖後可編輯或刪除。確定繼續？`))return}try{const r=await api({op:lock?'transfer_bulk_lock':'transfer_bulk_unlock',project_id:S.project,ids});await load();toast(`${lock?'已鎖定':'已解鎖'} ${r.count} 筆流用紀錄`)}catch(e){toast(e.message)}}
-async function bulkTransferExecute(confirmMissing=false){const ids=selectedIds('transfer-select');if(!ids.length){toast('請先勾選流用紀錄');return}try{let r=await api({op:'transfer_bulk_execute',project_id:S.project,ids,confirm_missing_budget_items:confirmMissing});if(r.blocked?.length){modal('部分流用無法轉為已流用',`<ul>${r.blocked.map(x=>{const t=transfers().find(v=>Number(v.id)===Number(x.id));return `<li>${t?`${esc(showDate(t.date))} ${esc(t.from_subject||'流用資料')}`:'整批'}：${esc(x.reason)}</li>`}).join('')}</ul>`,()=>{},{hideSave:true});return}if(r.confirmation_required){const list=r.missing_budget_items.map(x=>`<li>${esc(x.to_owner)}／${esc(x.source)}／${esc(x.to_category)}／${esc(x.to_subject)}</li>`).join('');modal('確認轉為已流用',`<p>${r.count} 筆將納入正式報表、流用科目變更及 Email。</p>${list?`<p>以下流入單位尚無相符預算明細，將建立 0 元明細：</p><ul>${list}</ul>`:''}<button type="button" class="primary" onclick="closeModal();bulkTransferExecute(true)">確認並轉換</button>`,()=>{},{hideSave:true});return}await load();toast(`已將 ${r.count} 筆規劃流用轉為已流用`)}catch(e){toast(e.message)}}
-async function bulkTransferPlan(confirmOverdraw=false){const ids=selectedIds('transfer-select');if(!ids.length){toast('請先勾選流用紀錄');return}try{const r=await api({op:'transfer_bulk_plan',project_id:S.project,ids,confirm_overdraw:confirmOverdraw});if(r.blocked?.length){modal('部分流用無法轉為規劃中',`<ul>${r.blocked.map(x=>{const t=transfers().find(v=>Number(v.id)===Number(x.id));return `<li>${t?`${esc(showDate(t.date))} ${esc(t.from_subject||'流用資料')}`:'整批'}：${esc(x.reason)}</li>`}).join('')}</ul>`,()=>{},{hideSave:true});return}if(r.confirmation_required){const lines=r.overdraws.map(x=>`<li>${esc(x.owner)}／${esc(x.category)}／${esc(x.subject)}：科目公司帳餘額 ${money(x.before_balance)} → ${money(x.after_balance)} 元</li>`).join('');modal('確認轉為規劃中',`<p>轉換後以下科目的公司帳餘額會不夠用：</p><ul>${lines}</ul><p>確認後才會儲存轉換。</p><div class="modal-confirm-actions"><button type="button" class="ghost" onclick="closeModal(true)">取消</button><button type="button" class="danger" onclick="closeModal(true);bulkTransferPlan(true)">仍要轉換</button></div>`,null,{hideSave:true});return}await load();toast(`已將 ${r.count} 筆已流用轉為規劃中`)}catch(e){toast(e.message)}}
+function transferBlockedHtml(groups){
+ return groups.map(group=>{
+  const items=(group.ids||[]).map(id=>transfers().find(t=>Number(t.id)===Number(id))).filter(Boolean);
+  const lines=items.map(t=>'<li>'+esc(showDate(t.date))+'　'+esc(t.from_subject||'流出科目未填')+' → '+esc(t.to_owner||'流入單位未填')+'　'+money(t.amount)+' 元</li>').join('');
+  const advice=group.advice||((group.reason||'').includes('已鎖定')?'請先解除鎖定，再重新勾選。':'請修正資料或取消勾選相關流用。');
+  return '<section><p>'+esc(group.reason)+'</p>'+(items.length?'<p>受影響的流用（'+items.length+' 筆）：</p><ul>'+lines+'</ul>':'')+'<p>怎麼做：'+esc(advice)+'</p></section>'
+ }).join('')
+}
+async function bulkTransferExecute(confirmMissing=false){
+ const ids=selectedIds('transfer-select');if(!ids.length){toast('請先勾選流用紀錄');return}
+ const selected=ids.map(id=>transfers().find(t=>Number(t.id)===Number(id)));
+ if(selected.every(t=>t&&t.status==='executed')){toast('勾選的資料都已是已流用，不需轉換');return}
+ try{
+  const r=await api({op:'transfer_bulk_execute',project_id:S.project,ids,confirm_missing_budget_items:confirmMissing});
+  if(r.blocked?.length){modal('無法轉為已流用',transferBlockedHtml(r.blocked),()=>{},{hideSave:true});return}
+  if(r.confirmation_required){
+   const list=r.missing_budget_items.map(x=>'<li>'+esc(x.to_owner)+'／'+esc(x.source)+'／'+esc(x.to_category)+'／'+esc(x.to_subject)+'</li>').join('');
+   modal('確認轉為已流用','<p>'+r.count+' 筆將納入正式報表、流用科目變更及 Email。</p>'+(r.skipped_count?'<p>另 '+r.skipped_count+' 筆原本就是已流用，不會變動。</p>':'')+(list?'<p>以下流入單位尚無相符預算明細，將建立 0 元明細：</p><ul>'+list+'</ul>':'')+'<button type="button" class="primary" onclick="closeModal();bulkTransferExecute(true)">確認並轉換</button>',()=>{},{hideSave:true});return
+  }
+  await load();toast('已將 '+r.count+' 筆規劃流用轉為已流用'+(r.skipped_count?'；另 '+r.skipped_count+' 筆原本就是已流用，未變動':''))
+ }catch(e){toast(e.message)}
+}
+async function bulkTransferPlan(confirmOverdraw=false){
+ const ids=selectedIds('transfer-select');if(!ids.length){toast('請先勾選流用紀錄');return}
+ const selected=ids.map(id=>transfers().find(t=>Number(t.id)===Number(id)));
+ if(selected.every(t=>t&&t.status==='planned')){toast('勾選的資料都已是規劃中，不需轉換');return}
+ try{
+  const r=await api({op:'transfer_bulk_plan',project_id:S.project,ids,confirm_overdraw:confirmOverdraw});
+  if(r.blocked?.length){modal('無法轉為規劃中',transferBlockedHtml(r.blocked),()=>{},{hideSave:true});return}
+  if(r.confirmation_required){
+   const lines=r.overdraws.map(x=>'<li>'+esc(x.owner)+'／'+esc(x.category)+'／'+esc(x.subject)+'：科目公司帳餘額 '+money(x.before_balance)+' → '+money(x.after_balance)+' 元</li>').join('');
+   modal('確認轉為規劃中','<p>轉換後以下科目的公司帳餘額會不夠用：</p><ul>'+lines+'</ul>'+(r.skipped_count?'<p>另 '+r.skipped_count+' 筆原本就是規劃中，不會變動。</p>':'')+'<p>確認後才會儲存轉換。</p><div class="modal-confirm-actions"><button type="button" class="ghost" onclick="closeModal(true)">取消</button><button type="button" class="danger" onclick="closeModal(true);bulkTransferPlan(true)">仍要轉換</button></div>',null,{hideSave:true});return
+  }
+  await load();toast('已將 '+r.count+' 筆轉為規劃中'+(r.skipped_count?'；另 '+r.skipped_count+' 筆原本就是規劃中，未變動':''))
+ }catch(e){toast(e.message)}
+}
 function viewTransfers(){
  const filters=transferFilters(),q=filters.q.trim().toLocaleLowerCase(),all=transfers();
  const owners=[...new Set([...all.map(x=>x.from_owner),...all.map(x=>x.to_owner),...optList('owner')].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-Hant'));

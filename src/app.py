@@ -568,20 +568,29 @@ def planned_reservation_message(db,pid,combo,book_balance,reserved,action='核�
 
 def validate_ledger_caps(db,pid):
     items=totals(db,pid);owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
-    groups=[('全專案',items,False)]
+    groups=[(f'控管組「{o}／{s}／{c}」',[x for x in items if (x['owner'],x['source'],x['category'])==(o,s,c)],True) for o,s,c in sorted({(x['owner'],x['source'],x['category']) for x in items})]
     groups.extend((f'單位「{name}」', [x for x in items if x['owner']==name], True) for name in {x['owner'] for x in items})
     groups.extend((f'經費類別「{name}」',[x for x in items if x['source']==name],False) for name in {x['source'] for x in items})
-    groups.extend((f'單位「{o}」／經費類別「{s}」／經費屬性「{c}」',[x for x in items if (x['owner'],x['source'],x['category'])==(o,s,c)],True) for o,s,c in {(x['owner'],x['source'],x['category']) for x in items})
+    groups.append(('全專案',items,False))
     for label,rows,subtract_reservation in groups:
         balance=sum(x['budget']-x['spent'] for x in rows)
         book_balance=balance;reserved=0;combo=None
         if subtract_reservation:
-            if rows and label.startswith('單位「') and '／經費類別' not in label:balance-=owner_reserved.get(rows[0]['owner'],0)
+            if rows and label.startswith('單位「'):balance-=owner_reserved.get(rows[0]['owner'],0)
             elif rows:
                 combo=(rows[0]['owner'],rows[0]['source'],rows[0]['category']);reserved=combo_reserved.get(combo,0);balance-=reserved
         if balance<0:
             if combo and reserved and book_balance>=0:raise ValueError(planned_reservation_message(db,pid,combo,book_balance,reserved,'核銷或流出'))
             raise LedgerCapError(label,-balance)
+
+
+def group_transfer_blockers(blocked,advice=''):
+    groups={}
+    for item in blocked:
+        reason=item['reason']
+        group=groups.setdefault(reason,{'reason':reason,'ids':[],'advice':advice})
+        if item.get('id') is not None:group['ids'].append(item['id'])
+    return list(groups.values())
 
 
 def ledger_cap_balances(db,pid):
@@ -1405,13 +1414,14 @@ def apply_action(a):
             pid=int(a['project_id']);project=require_project(db,pid);ids=list(dict.fromkeys(int(x) for x in a.get('ids',[])))
             if not ids:raise ValueError('請先勾選流用紀錄')
             marks=','.join('?' for _ in ids);rows=list(db.execute(f"SELECT * FROM transfers WHERE project_id=? AND id IN ({marks})",[pid,*ids]))
-            by_id={int(x['id']):x for x in rows};blocked=[];targets={}
+            by_id={int(x['id']):x for x in rows};blocked=[];targets={};skipped_count=0;convert_ids=[]
             for tid in ids:
                 row=by_id.get(tid)
                 if not row:blocked.append({'id':tid,'reason':'紀錄不存在'});continue
                 reasons=[]
+                if row['status']=='executed':skipped_count+=1;continue
                 if row['locked']:reasons.append('已鎖定')
-                if row['status']!='planned':reasons.append('不是規劃中')
+                if row['status']!='planned':reasons.append('狀態無法辨識')
                 if not row['date']:reasons.append('缺流用日期')
                 else:
                     try:validate_transfer_date(project,row['date'])
@@ -1423,9 +1433,12 @@ def apply_action(a):
                 if all(row[k] for k in ('from_owner','from_subject','from_category','to_owner','to_subject','to_category')) and (row['from_owner'],row['from_subject'],row['from_category'])==(row['to_owner'],row['to_subject'],row['to_category']):reasons.append('流出與流入為同一項目')
                 if reasons:blocked.append({'id':tid,'reason':'、'.join(reasons)})
                 else:
+                    convert_ids.append(tid)
                     key=(row['source'],row['to_owner'],row['to_subject'],row['to_category']);target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,*key)).fetchone()
                     if not target:targets[key]=None
-            if blocked:return {'ok':True,'blocked':blocked}
+            if blocked:return {'ok':True,'blocked':group_transfer_blockers(blocked),'skipped_count':skipped_count}
+            if not convert_ids:return {'ok':True,'count':0,'skipped_count':skipped_count}
+            rows=[by_id[tid] for tid in convert_ids]
             caps_before=ledger_cap_balances(db,pid)
             db.execute('SAVEPOINT transfer_bulk_execute_check')
             try:
@@ -1448,7 +1461,7 @@ def apply_action(a):
                     finally:db.execute('RELEASE transfer_bulk_execute_item')
                 if trial_blocked:
                     db.execute('ROLLBACK TO transfer_bulk_execute_check');db.execute('RELEASE transfer_bulk_execute_check')
-                    return {'ok':True,'blocked':trial_blocked}
+                    return {'ok':True,'blocked':group_transfer_blockers(trial_blocked,'先從同控管組其他科目流用進來，或取消勾選相關流用。'),'skipped_count':skipped_count}
                 try:
                     validate_ledger_caps(db,pid);validate_reserved_funding(db,pid)
                 except ValueError as e:
@@ -1460,14 +1473,14 @@ def apply_action(a):
                         combo_source=('combo',row['from_owner'],row['source'],row['from_category'])
                         combo_target=('combo',row['to_owner'],row['source'],row['to_category'])
                         if (source_key in worsened and source_key!=target_key) or (combo_source in worsened and combo_source!=combo_target):involved.append(row['id'])
-                    reason=f'合計超過上限或占用圈存：{e}'
+                    reason=(f'{e.label}不夠用，還差 {e.deficit:,} 元。' if isinstance(e,LedgerCapError) else str(e).split('如需動用，')[0])
                     db.execute('ROLLBACK TO transfer_bulk_execute_check');db.execute('RELEASE transfer_bulk_execute_check')
-                    return {'ok':True,'blocked':[{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}]}
+                    return {'ok':True,'blocked':group_transfer_blockers([{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}],'取消勾選部分流用，再重新轉換。'),'skipped_count':skipped_count}
             except Exception:
                 db.execute('ROLLBACK TO transfer_bulk_execute_check');db.execute('RELEASE transfer_bulk_execute_check')
                 raise
             db.execute('ROLLBACK TO transfer_bulk_execute_check');db.execute('RELEASE transfer_bulk_execute_check')
-            if not a.get('confirm_missing_budget_items'):return {'ok':True,'confirmation_required':True,'count':len(ids),'missing_budget_items':[dict(source=k[0],to_owner=k[1],to_subject=k[2],to_category=k[3]) for k in targets]}
+            if not a.get('confirm_missing_budget_items'):return {'ok':True,'confirmation_required':True,'count':len(rows),'skipped_count':skipped_count,'missing_budget_items':[dict(source=k[0],to_owner=k[1],to_subject=k[2],to_category=k[3]) for k in targets]}
             # Re-run the validated conversion in the surrounding transaction.
             target_ids={}
             for key in targets:
@@ -1477,25 +1490,29 @@ def apply_action(a):
                 target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,row['source'],row['to_owner'],row['to_subject'],row['to_category'])).fetchone()
                 db.execute("UPDATE transfers SET status='executed',from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(source['id'],target['id'],row['id']))
             validate_ledger_caps(db,pid);validate_reserved_funding(db,pid)
-            return {'ok':True,'count':len(ids)}
+            return {'ok':True,'count':len(rows),'skipped_count':skipped_count}
         if op=='transfer_bulk_plan':
             pid=int(a['project_id']);require_project(db,pid);ids=list(dict.fromkeys(int(x) for x in a.get('ids',[])))
             if not ids:raise ValueError('請先勾選流用紀錄')
             marks=','.join('?' for _ in ids);rows=list(db.execute(f"SELECT * FROM transfers WHERE project_id=? AND id IN ({marks})",[pid,*ids]))
-            by_id={int(x['id']):x for x in rows};blocked=[]
+            by_id={int(x['id']):x for x in rows};blocked=[];skipped_count=0;convert_ids=[]
             for tid in ids:
                 row=by_id.get(tid)
                 if not row:blocked.append({'id':tid,'reason':'紀錄不存在'});continue
                 reasons=[]
+                if row['status']=='planned':skipped_count+=1;continue
                 if row['locked']:reasons.append('已鎖定')
-                if row['status']!='executed':reasons.append('不是已流用')
+                if row['status']!='executed':reasons.append('狀態無法辨識')
                 if reasons:blocked.append({'id':tid,'reason':'、'.join(reasons)})
-            if blocked:return {'ok':True,'blocked':blocked}
+                else:convert_ids.append(tid)
+            if blocked:return {'ok':True,'blocked':group_transfer_blockers(blocked),'skipped_count':skipped_count}
+            if not convert_ids:return {'ok':True,'count':0,'skipped_count':skipped_count}
+            rows=[by_id[tid] for tid in convert_ids];marks=','.join('?' for _ in convert_ids)
             before_items={item['id']:item for item in totals(db,pid)}
             caps_before=ledger_cap_balances(db,pid)
             db.execute('SAVEPOINT transfer_bulk_plan_check')
             try:
-                db.execute(f"UPDATE transfers SET status='planned',to_budget_item_id=NULL WHERE project_id=? AND id IN ({marks})",[pid,*ids])
+                db.execute(f"UPDATE transfers SET status='planned',to_budget_item_id=NULL WHERE project_id=? AND id IN ({marks})",[pid,*convert_ids])
                 try:
                     validate_ledger_caps(db,pid)
                 except ValueError as e:
@@ -1509,8 +1526,8 @@ def apply_action(a):
                             (target_combo in worsened and target_combo!=source_combo)):
                             involved.append(row['id'])
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
-                    reason=f'轉回規劃中會使流入端經費上限不足：{e}'
-                    return {'ok':True,'blocked':[{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}]}
+                    reason=(f'{e.label}不夠用，還差 {e.deficit:,} 元。流進這個控管組的錢會收回，但已核銷與待核銷仍會占用額度。' if isinstance(e,LedgerCapError) else str(e))
+                    return {'ok':True,'blocked':group_transfer_blockers([{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}],f'取消勾選部分流用，至少保留 {e.deficit:,} 元在已流用，或先調整核銷。' if isinstance(e,LedgerCapError) else '請先調整相關規劃或核銷。'),'skipped_count':skipped_count}
                 try:
                     validate_reserved_funding(db,pid)
                 except ValueError as e:
@@ -1520,8 +1537,8 @@ def apply_action(a):
                         if before and after and max(0,before['reserved_out']-before['company_balance'])<max(0,after['reserved_out']-after['company_balance']):
                             involved.append(row['id'])
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
-                    reason=f'轉回規劃中會占用流入明細上的其他規劃圈存：{e}'
-                    return {'ok':True,'blocked':[{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}]}
+                    reason=(f'{e.label}不足以保留規劃圈存，還差 {e.deficit:,} 元。' if isinstance(e,LedgerCapError) else str(e))
+                    return {'ok':True,'blocked':group_transfer_blockers([{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}],'請先調整相關規劃圈存。'),'skipped_count':skipped_count}
                 overdraws=[]
                 for item in totals(db,pid):
                     before=before_items.get(item['id'])
@@ -1529,14 +1546,14 @@ def apply_action(a):
                         overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['company_balance'],'before_balance':before['company_balance'],'after_balance':item['company_balance']})
                 if overdraws and not a.get('confirm_overdraw'):
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
-                    return {'ok':True,'confirmation_required':True,'overdraws':overdraws}
+                    return {'ok':True,'confirmation_required':True,'overdraws':overdraws,'count':len(rows),'skipped_count':skipped_count}
             except Exception:
                 db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
                 raise
             db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
-            db.execute(f"UPDATE transfers SET status='planned',to_budget_item_id=NULL WHERE project_id=? AND id IN ({marks})",[pid,*ids])
+            db.execute(f"UPDATE transfers SET status='planned',to_budget_item_id=NULL WHERE project_id=? AND id IN ({marks})",[pid,*convert_ids])
             validate_ledger_caps(db,pid);validate_reserved_funding(db,pid)
-            return {'ok':True,'count':len(ids)}
+            return {'ok':True,'count':len(rows),'skipped_count':skipped_count}
         if op=='transfer_bulk_delete':
             pid=int(a['project_id']);require_project(db,pid)
             ids=list(dict.fromkeys(int(x) for x in a.get('ids',[])))
