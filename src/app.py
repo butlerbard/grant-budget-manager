@@ -688,11 +688,11 @@ def execution_ratio(spent,budget):
 
 
 def execution_percent(spent,budget):
-    return float((Decimal(abs(spent))*100/Decimal(budget)).quantize(Decimal('0.1'),rounding=ROUND_HALF_UP)) if budget>0 else '—'
+    return float((Decimal(abs(spent))*100/Decimal(budget)).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)) if budget>0 else '—'
 
 
 def execution_label(ratio):
-    return f"{(Decimal(str(ratio))*100).quantize(Decimal('0.1'),rounding=ROUND_HALF_UP)}%" if ratio is not None else '—'
+    return f"{(Decimal(str(ratio))*100).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)}%" if ratio is not None else '—'
 
 
 def totals(db, project_id):
@@ -1589,6 +1589,23 @@ def apply_action(a):
             if {r['id'] for r in rows}!=set(ids):raise ValueError('部分流用紀錄不存在或不屬於此專案')
             locked=op=='transfer_bulk_lock';db.execute(f"UPDATE transfers SET locked=? WHERE project_id=? AND id IN ({marks}) AND locked<>?",[int(locked),pid,*ids,int(locked)])
             return {'ok':True,'count':sum(bool(r['locked'])!=locked for r in rows)}
+        if op=='rule_sync':
+            pid=int(a['project_id']);require_project(db,pid);rows=a.get('rules',[])
+            if not isinstance(rows,list):raise ValueError('估算科目清單格式不正確')
+            existing={(r['source'],r['category'],r['subject']) for r in db.execute("SELECT source,category,subject FROM estimate_rules WHERE project_id=?",(pid,))}
+            choices={(r['source'],r['category'],r['subject']) for r in db.execute("SELECT DISTINCT source,category,subject FROM budget_items WHERE project_id=?",(pid,))}
+            selected=set()
+            for r in rows:
+                if not isinstance(r,dict):raise ValueError('估算科目清單格式不正確')
+                original=tuple(str(r.get(field) or '') for field in ('source','category','subject'))
+                key=original if original in existing else tuple(clean_option_name(r.get(field)) for field in ('source','category','subject'))
+                if key in selected:raise ValueError(f'本次輸入有重複科目：{"／".join(key)}')
+                if key not in existing and key not in choices:raise ValueError(f'「{"／".join(key)}」不是本專案既有經費類別、經費屬性與預算科目組合')
+                selected.add(key)
+            to_add=selected-existing;to_remove=existing-selected
+            if to_remove:db.executemany("DELETE FROM estimate_rules WHERE project_id=? AND source=? AND category=? AND subject=?",[(pid,*key) for key in to_remove])
+            if to_add:db.executemany("INSERT INTO estimate_rules(project_id,source,category,subject) VALUES(?,?,?,?)",[(pid,*key) for key in to_add])
+            return {'ok':True,'added':len(to_add),'removed':len(to_remove)}
         if op=='rule_save_many':
             pid=int(a['project_id']); require_project(db,pid); rows=a.get('rules',[])
             choices={(r['source'],r['category'],r['subject']) for r in db.execute("SELECT DISTINCT source,category,subject FROM budget_items WHERE project_id=?",(pid,))}; seen=set()
@@ -1928,6 +1945,8 @@ def format_amount_list(value):
 
 
 def format_display_value(header,value):
+    if '執行率' in header and isinstance(value,(int,float)) and not isinstance(value,bool):
+        return f'{Decimal(str(value)):.2f}%'
     if is_money_header(header) and isinstance(value,(int,float)) and not isinstance(value,bool):
         return f'{round_amount(value):,}'
     if header=='分配金額' and isinstance(value,str):
@@ -1951,13 +1970,13 @@ def make_xlsx_sheets(sheets):
         base=name;index=2
         while name in used:
             suffix=f'_{index}';name=base[:31-len(suffix)]+suffix;index+=1
-        used.add(name);all_rows=[headers]+rows;xml_rows=[];money_columns={i for i,h in enumerate(headers) if is_money_header(h)};state_col=headers.index('狀態') if '狀態' in headers else -1;allocation_col=headers.index('分配金額') if '分配金額' in headers else -1
+        used.add(name);all_rows=[headers]+rows;xml_rows=[];money_columns={i for i,h in enumerate(headers) if is_money_header(h)};percent_columns={i for i,h in enumerate(headers) if '執行率' in h};state_col=headers.index('狀態') if '狀態' in headers else -1;allocation_col=headers.index('分配金額') if '分配金額' in headers else -1
         for ri,row in enumerate(all_rows,1):
             cells=[];pending_row=ri>1 and state_col>=0 and state_col<len(row) and str(row[state_col])=='待核銷'
             for ci,val in enumerate(row,1):
                 ref=f'{col(ci)}{ri}'
                 if isinstance(val,(int,float)) and not isinstance(val,bool):
-                    style_attr=' s="3"' if pending_row and ci-1 in money_columns else (' s="4"' if pending_row else (' s="3"' if val<0 and ci-1 in money_columns else (' s="4"' if val<0 else (' s="1"' if ci-1 in money_columns else ''))))
+                    style_attr=' s="8"' if ci-1 in percent_columns else (' s="3"' if pending_row and ci-1 in money_columns else (' s="4"' if pending_row else (' s="3"' if val<0 and ci-1 in money_columns else (' s="4"' if val<0 else (' s="1"' if ci-1 in money_columns else '')))))
                     cells.append(f'<c r="{ref}"{style_attr}><v>{val}</v></c>')
                 else:
                     text=format_amount_list(val) if headers[ci-1]=='分配金額' and isinstance(val,str) else str(val if val is not None else '')
@@ -1977,7 +1996,7 @@ def make_xlsx_sheets(sheets):
         z.writestr('_rels/.rels','''<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>''')
         z.writestr('xl/workbook.xml',f'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{sheets_xml}</sheets></workbook>')
         z.writestr('xl/_rels/workbook.xml.rels',f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>')
-        z.writestr('xl/styles.xml','''<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0;-#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FF8B0000"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="164" fontId="1" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="49" fontId="1" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''')
+        z.writestr('xl/styles.xml','''<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0;-#,##0"/><numFmt numFmtId="165" formatCode="0.00&quot;%&quot;"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FF8B0000"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="164" fontId="1" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="49" fontId="1" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>''')
         for i,(_,xml) in enumerate(clean,1):z.writestr(f'xl/worksheets/sheet{i}.xml',xml)
     return mem.getvalue()
 
@@ -2189,7 +2208,7 @@ def sheets_to_markdown(project, sheets, report_type='general'):
     lines=[f"# {project['name']}（{project['code']}）經費匯出{report_label}",'']
     for name,headers,rows in sheets:
         lines.extend([f'## {name}','', '| '+' | '.join(str(x).replace('|','\\|') for x in headers)+' |','| '+' | '.join(['---']*len(headers))+' |'])
-        for row in rows:lines.append('| '+' | '.join(str(x if x is not None else '').replace('|','\\|').replace('\n',' ') for x in row)+' |')
+        for row in rows:lines.append('| '+' | '.join((format_display_value(headers[i],x) if '執行率' in headers[i] else str(x if x is not None else '')).replace('|','\\|').replace('\n',' ') for i,x in enumerate(row))+' |')
         lines.append('')
     return '\n'.join(lines)
 
