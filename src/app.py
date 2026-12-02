@@ -20,6 +20,7 @@ import unicodedata
 import threading
 import webbrowser
 import zipfile
+from contextlib import closing
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -40,6 +41,10 @@ PORT = int(os.environ.get("BUDGET_PORT", "8765"))
 SERVER_SESSION = secrets.token_urlsafe(12)
 EMAIL_JOBS = {}
 EMAIL_JOBS_LOCK = threading.Lock()
+AUTO_BACKUP_ERROR = ''
+AUTO_BACKUP_FAILED_MESSAGE = '自動備份失敗，這次操作未執行。請確認硬碟空間後再試。'
+AUTO_BACKUP_NAME = re.compile(r'^經費管理_(\d{8})-(\d{6})_(每日|操作前_(?:還原前|刪除專案|(?:匯入預算|匯入核銷|匯入流用|刪除預算|刪除核銷|刪除批次|刪除流用|刪除保費規則|刪除選項|刪除收件人|刪除寄送紀錄)\d+筆))(?:-([2-9]|[1-9]\d+))?\.db$')
+AUTO_BACKUP_LOCK = threading.Lock()
 
 
 def connect():
@@ -57,6 +62,126 @@ class ClosingConnection(sqlite3.Connection):
         finally:
             self.close()
         return False
+
+
+def auto_backup_directory():
+    return DB_PATH.parent / '備份'
+
+
+def auto_backup_entries():
+    folder=auto_backup_directory()
+    if not folder.is_dir():return []
+    entries=[]
+    for path in folder.iterdir():
+        match=AUTO_BACKUP_NAME.fullmatch(path.name)
+        if not match or not path.is_file():continue
+        stamp=f'{match[1]}{match[2]}'
+        kind='每日' if match[3]=='每日' else '操作前'
+        reason='每日備份' if kind=='每日' else match[3][4:]
+        entries.append({'name':path.name,'time':f'{match[1][:4]}-{match[1][4:6]}-{match[1][6:]}T{match[2][:2]}:{match[2][2:4]}:{match[2][4:]}',
+                        'kind':kind,'reason':reason,'size':path.stat().st_size,'_stamp':stamp,'_sequence':int(match[4] or 1)})
+    entries.sort(key=lambda item:(item['_stamp'],item['_sequence']),reverse=True)
+    return entries
+
+
+def auto_backup_state():
+    try:entries=auto_backup_entries()
+    except OSError:entries=[]
+    return {'last_time':entries[0]['time'] if entries else '', 'last_error':AUTO_BACKUP_ERROR}
+
+
+def _create_auto_backup(kind,reason=''):
+    global AUTO_BACKUP_ERROR
+    folder=auto_backup_directory()
+    candidate=None
+    try:
+        folder.mkdir(parents=True,exist_ok=True)
+        stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
+        base=f'經費管理_{stamp}_{kind}' + (f'_{reason}' if reason else '')
+        sequence=1
+        while True:
+            name=f'{base}{"" if sequence==1 else f"-{sequence}"}.db'
+            target=folder/name
+            if not target.exists():break
+            sequence+=1
+        candidate=folder/f'.{base}-{secrets.token_hex(8)}.tmp'
+        with closing(sqlite3.connect(f'{DB_PATH.resolve().as_uri()}?mode=ro',uri=True)) as source:
+            with closing(sqlite3.connect(candidate)) as dest:source.backup(dest)
+        os.replace(candidate,target)
+        AUTO_BACKUP_ERROR=''
+        entries=auto_backup_entries()
+        limit=14 if kind=='每日' else 20
+        for old in [entry for entry in entries if entry['kind']==kind][limit:]:
+            (folder/old['name']).unlink()
+        return target
+    except Exception as error:
+        AUTO_BACKUP_ERROR=str(error) or type(error).__name__
+        raise
+    finally:
+        if candidate is not None:candidate.unlink(missing_ok=True)
+
+
+def create_auto_backup(kind,reason=''):
+    with AUTO_BACKUP_LOCK:
+        return _create_auto_backup(kind,reason)
+
+
+def daily_auto_backup():
+    try:
+        today=datetime.now().strftime('%Y%m%d')
+        if not any(item['kind']=='每日' and item['_stamp'].startswith(today) for item in auto_backup_entries()):
+            create_auto_backup('每日')
+    except Exception as error:
+        global AUTO_BACKUP_ERROR
+        AUTO_BACKUP_ERROR=str(error) or type(error).__name__
+
+
+def action_backup_reason(action):
+    op=action.get('op')
+    import_names={'import_budget':'匯入預算','import_expenses':'匯入核銷','import_transfers':'匯入流用'}
+    delete_names={'budget_bulk_delete':'刪除預算','expense_bulk_delete':'刪除核銷','batch_bulk_delete':'刪除批次',
+                  'transfer_bulk_delete':'刪除流用','rule_bulk_delete':'刪除保費規則','reference_bulk_delete':'刪除選項',
+                  'email_recipient_bulk_delete':'刪除收件人','email_logs_delete':'刪除寄送紀錄'}
+    if op=='project_delete':return '刪除專案'
+    if op in import_names:
+        rows=action.get('rows')
+        return f'{import_names[op]}{len(rows)}筆' if isinstance(rows,list) and rows else ''
+    if op in delete_names:
+        ids=action.get('ids')
+        return f'{delete_names[op]}{len({str(item) for item in ids})}筆' if isinstance(ids,list) and ids else ''
+    return ''
+
+
+def restore_candidate(candidate,payload):
+    before_restore=DB_PATH.with_name('經費管理.before-restore.db')
+    try:
+        check=sqlite3.connect(f'{candidate.resolve().as_uri()}?mode=ro',uri=True)
+        check.row_factory=sqlite3.Row
+        try:
+            check.execute('PRAGMA query_only=ON')
+            integrity=check.execute('PRAGMA integrity_check').fetchone()[0]
+            tables={r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if integrity!='ok' or not {'projects','budget_items','expenses','transfers'}.issubset(tables):
+                raise ValueError('這個檔案不是有效的經費管理備份。請選擇由系統匯出的備份檔。')
+            issues=backup_ledger_issues(check)
+        finally:check.close()
+        if issues and not payload.get('confirm_ledger_issues'):
+            return {'ok':True,'confirmation_required':True,'issues':issues}
+        try:create_auto_backup('操作前','還原前')
+        except Exception:raise ValueError(AUTO_BACKUP_FAILED_MESSAGE)
+        if DB_PATH.exists():shutil.copy2(DB_PATH,before_restore)
+        gc.collect()
+        os.replace(candidate,DB_PATH)
+        try:initialize()
+        except Exception:
+            if before_restore.exists():os.replace(before_restore,DB_PATH)
+            else:DB_PATH.unlink(missing_ok=True)
+            raise
+        return {'ok':True}
+    except (sqlite3.DatabaseError,ValueError,OSError) as error:
+        if isinstance(error,sqlite3.DatabaseError):raise ValueError('無法讀取這個備份檔。請確認檔案完整，或重新選擇系統匯出的備份檔。') from error
+        if isinstance(error,OSError):raise ValueError('資料庫檔案目前無法替換，請關閉其他使用中的系統視窗後重試') from error
+        raise
 
 
 def display_error(error):
@@ -645,7 +770,7 @@ def bootstrap():
             row=db.execute("SELECT value FROM app_settings WHERE key=?",(key,)).fetchone()
             try:return json.loads(row[0]) if row else default
             except (TypeError,json.JSONDecodeError):return default
-        data = {'server_session':SERVER_SESSION,'projects':projects,'budgets':[],'expenses':[],'batches':[],'project_notes':{},'transfers':[],'payees':{},'rules':[],'applications':[],'subjects':[],'owners':[],'sources':[],'options':{},'optionRows':[],'email_recipients':[],'email_logs':[],'email_config':dict(mail_cfg) if mail_cfg else {},'settings':{'default_estimate_rate':fnum(setting[0]) if setting else 2.11,'table_alignments':setting_json('table_alignments',{}),'custom_theme':setting_json('custom_theme_palette',{}),'theme_choice':setting_json('theme_choice',None)}}
+        data = {'server_session':SERVER_SESSION,'projects':projects,'budgets':[],'expenses':[],'batches':[],'project_notes':{},'transfers':[],'payees':{},'rules':[],'applications':[],'subjects':[],'owners':[],'sources':[],'options':{},'optionRows':[],'email_recipients':[],'email_logs':[],'email_config':dict(mail_cfg) if mail_cfg else {},'auto_backup':auto_backup_state(),'settings':{'default_estimate_rate':fnum(setting[0]) if setting else 2.11,'table_alignments':setting_json('table_alignments',{}),'custom_theme':setting_json('custom_theme_palette',{}),'theme_choice':setting_json('theme_choice',None)}}
         if mail_cfg:
             data['email_config']['credential_saved']=smtp_credential_saved(mail_cfg['username'] or mail_cfg['sender_email'])
         for rec in db.execute("SELECT r.*,u.name AS unit_name FROM email_recipients r LEFT JOIN units u ON u.id=r.unit_id ORDER BY r.project_id,r.role,r.name"):
@@ -890,6 +1015,10 @@ def apply_action(a):
     if op in ('import_budget','import_expenses','import_transfers'):
         for row in a.get('rows',[]):clean_option_fields(row)
     if op=='reference_save_many':a['values']=[clean_option_name(value) for value in a.get('values',[])]
+    backup_reason=action_backup_reason(a)
+    if backup_reason:
+        try:create_auto_backup('操作前',backup_reason)
+        except Exception:raise ValueError(AUTO_BACKUP_FAILED_MESSAGE)
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
         tables={'project_save':'projects','budget_save':'budget_items','expense_save':'expenses','transfer_save':'transfers','reference_save':'project_options','batch_save':'reimbursement_batches','email_recipient_save':'email_recipients'}
@@ -2070,6 +2199,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
 
 
 def make_pdf_sheets(sheets,orientation='landscape'):
+    import unicodedata
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
     from reportlab.lib.pagesizes import A4, landscape
@@ -2106,7 +2236,41 @@ def make_pdf_sheets(sheets,orientation='landscape'):
                 cells.append(Paragraph(rendered,style))
             table_data.append(cells)
         usable=page_size[0]-24*mm
-        widths=[usable/max(1,len(headers))]*len(headers)
+        def display_length(value):
+            return max((sum(2 if unicodedata.east_asian_width(char) in ('F','W') else 1 for char in line)
+                        for line in str(value).splitlines()),default=0)
+        count=len(headers)
+        if count:
+            minimum=[];preferred=[];maximum=[];text_columns=[]
+            for i,header in enumerate(headers):
+                numeric=header in numeric_headers
+                values=[format_display_value(header,row[i]) for row in rows]
+                longest=max((display_length(value) for value in values),default=0)
+                heading=display_length(header)
+                # Keep formatted amounts on one line; allow long text to wrap.
+                min_width=max(32,min(98,12+longest*4.5)) if numeric else 36
+                max_width=max(98 if numeric else 175,usable/count)
+                target=min(max_width,max(min_width,12+(max(longest,min(heading,10)) if numeric else max(longest,heading))*4.5))
+                minimum.append(min_width);preferred.append(target);maximum.append(max_width)
+                text_columns.append(not numeric)
+            widths=minimum[:]
+            if sum(widths)>usable:
+                # Very wide tables cannot fit every natural minimum; share the page fairly.
+                widths=[usable*width/sum(minimum) for width in minimum]
+            else:
+                remaining=usable-sum(widths)
+                for limits in (preferred,maximum):
+                    while remaining>0.001:
+                        eligible=[i for i in range(count) if limits[i]-widths[i]>0.001]
+                        if not eligible:break
+                        weights=[(limits[i]-widths[i])*(1.6 if text_columns[i] else 1) for i in eligible]
+                        total_weight=sum(weights)
+                        grants=[min(limits[i]-widths[i],remaining*weight/total_weight) for i,weight in zip(eligible,weights)]
+                        for i,grant in zip(eligible,grants):widths[i]+=grant
+                        remaining-=sum(grants)
+                if remaining>0:widths[-1]+=remaining
+            widths[-1]+=usable-sum(widths)
+        else:widths=[]
         table=LongTable(table_data,colWidths=widths,repeatRows=1,hAlign='LEFT',splitByRow=1,splitInRow=1)
         table.setStyle([
             ('BACKGROUND',(0,0),(-1,0),colors.HexColor('#374151')),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#D1D5DB')),
@@ -2427,6 +2591,11 @@ class Handler(BaseHTTPRequestHandler):
             out=io.StringIO();w=csv.writer(out);w.writerow(['流用日期','經費類別','流出單位','流出經費屬性','流出預算科目','流入單位','流入經費屬性','流入預算科目','流用金額','備註']);w.writerow(['2026/03/10','補助款','王小明','業務費','講座鐘點費','李小華','業務費','講座鐘點費','1000','yyyy/mm/dd 範例']);w.writerow(['2026-3-11','補助款','王小明','業務費','講座鐘點費','李小華','業務費','講座鐘點費','1000','yyyy-m-d 範例']);w.writerow(['20260312','補助款','王小明','業務費','講座鐘點費','李小華','業務費','講座鐘點費','1000','yyyymmdd 範例']);self.send(200,'\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
         elif path=='/api/backup':
             self.send(200,DB_PATH.read_bytes(),'application/vnd.sqlite3')
+        elif path=='/api/auto-backups':
+            try:
+                entries=auto_backup_entries()
+                self.send(200,json.dumps({'path':str(auto_backup_directory()),'backups':[{key:value for key,value in entry.items() if not key.startswith('_')} for entry in entries]},ensure_ascii=False))
+            except Exception as error:self.send(400,json.dumps({'error':display_error(error)},ensure_ascii=False))
         elif path=='/api/estimate-export':
             from urllib.parse import parse_qs
             q=parse_qs(urlparse(self.path).query)
@@ -2776,36 +2945,27 @@ class Handler(BaseHTTPRequestHandler):
                                 except Exception as e:errors.append(f"{f['name']} 第 {rownum} 列：{e}")
                         except Exception as e:errors.append(f"{f['name']}：{e}")
                 self.send(200,json.dumps({'rows':rows,'filenames':names,'errors':errors,'duplicates':duplicates},ensure_ascii=False));return
-            elif self.path=='/api/restore':
-                candidate=DB_PATH.with_name('經費管理.restore.db');backup=DB_PATH.with_name('經費管理.before-restore.db')
+            elif self.path in ('/api/restore','/api/restore-auto'):
+                candidate=DB_PATH.with_name('經費管理.restore.db')
                 try:
-                    payload=json.loads(raw.decode('utf-8'));candidate.write_bytes(base64.b64decode(payload['data'],validate=True))
-                    check=sqlite3.connect(candidate)
-                    check.row_factory=sqlite3.Row
-                    try:
-                        check.execute('PRAGMA query_only=ON')
-                        integrity=check.execute('PRAGMA integrity_check').fetchone()[0]
-                        tables={r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                        if integrity!='ok' or not {'projects','budget_items','expenses','transfers'}.issubset(tables):raise ValueError('這個檔案不是有效的經費管理備份。請選擇由系統匯出的備份檔。')
-                        issues=backup_ledger_issues(check)
-                    finally:check.close()
-                    if issues and not payload.get('confirm_ledger_issues'):
-                        self.send(200,json.dumps({'ok':True,'confirmation_required':True,'issues':issues},ensure_ascii=False));return
-                    if DB_PATH.exists():shutil.copy2(DB_PATH,backup)
-                    gc.collect()
-                    os.replace(candidate,DB_PATH)
-                    try:initialize()
-                    except Exception:
-                        if backup.exists():os.replace(backup,DB_PATH)
-                        else:DB_PATH.unlink(missing_ok=True)
-                        raise
-                except (sqlite3.DatabaseError,ValueError,KeyError,binascii.Error,OSError) as e:
-                    if isinstance(e,sqlite3.DatabaseError):raise ValueError('無法讀取這個備份檔。請確認檔案完整，或重新選擇系統匯出的備份檔。') from e
+                    payload=json.loads(raw.decode('utf-8'))
+                    if self.path=='/api/restore':
+                        candidate.write_bytes(base64.b64decode(payload['data'],validate=True))
+                    else:
+                        name=payload.get('name')
+                        if not isinstance(name,str) or '/' in name or '\\' in name or '..' in name or not AUTO_BACKUP_NAME.fullmatch(name):
+                            raise ValueError('找不到這份自動備份，請重新開啟清單後再試。')
+                        source=auto_backup_directory()/name
+                        if source.resolve().parent!=auto_backup_directory().resolve() or not source.is_file():
+                            raise ValueError('找不到這份自動備份，請重新開啟清單後再試。')
+                        shutil.copy2(source,candidate)
+                    result=restore_candidate(candidate,payload)
+                except (ValueError,KeyError,binascii.Error,OSError) as e:
                     if isinstance(e,(KeyError,binascii.Error)):raise ValueError('備份檔格式不正確或缺少資料內容') from e
                     if isinstance(e,OSError):raise ValueError('資料庫檔案目前無法替換，請關閉其他使用中的系統視窗後重試') from e
                     raise
                 finally:candidate.unlink(missing_ok=True)
-                self.send(200,json.dumps({'ok':True},ensure_ascii=False)); return
+                self.send(200,json.dumps(result,ensure_ascii=False)); return
             else:res=apply_action(json.loads(raw.decode('utf-8')))
             self.send(200,json.dumps(res,ensure_ascii=False))
         except Exception as e:self.send(400,json.dumps({'error':display_error(e)},ensure_ascii=False))
@@ -2814,6 +2974,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     initialize()
+    daily_auto_backup()
     server=ThreadingHTTPServer((HOST,PORT),Handler)
     url=f'http://{HOST}:{PORT}'
     # 每次啟動使用新的網址識別碼，讓瀏覽器重用舊分頁時也能辨認為新啟動。

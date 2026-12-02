@@ -291,6 +291,8 @@ select:focus,input:focus,textarea:focus {
 .backup-actions a,.backup-actions button{display:block;width:auto;margin:0;padding:0;border:0;background:none;font:inherit;font-size:13px;line-height:1.9;text-align:left;cursor:pointer}
 .backup-actions a{color:var(--accent)}
 .backup-actions button{color:var(--red)}
+.backup-actions #autoBackupButton{color:var(--accent)}
+.backup-actions #autoBackupButton.backup-warning{color:var(--red)}
 .backup-actions button span{display:block;font-size:11px;line-height:1.4}
 .backup-actions a:hover,.backup-actions button:hover{text-decoration:underline}
 .sidebar-storage{margin-top:5px}
