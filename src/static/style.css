@@ -288,14 +288,19 @@ select:focus,input:focus,textarea:focus {
   text-decoration:none
 }
 .backup-actions{display:grid;justify-items:start;gap:2px}
-.backup-actions a,.backup-actions button{display:block;width:auto;margin:0;padding:0;border:0;background:none;font:inherit;font-size:13px;line-height:1.9;text-align:left;cursor:pointer}
+.backup-actions a,.backup-actions button{display:block;width:auto;margin:0;padding:0;border:0;background:none;font:inherit;font-size:var(--fs-xs);line-height:1.9;text-align:left;cursor:pointer}
 .backup-actions a{color:var(--accent)}
 .backup-actions button{color:var(--red)}
 .backup-actions #autoBackupButton{color:var(--accent)}
 .backup-actions #autoBackupButton.backup-warning{color:var(--red)}
-.backup-actions button span{display:block;font-size:11px;line-height:1.4}
+.backup-actions button span{display:block;font-size:var(--fs-xs);line-height:1.4}
 .backup-actions a:hover,.backup-actions button:hover{text-decoration:underline}
-.sidebar-storage{margin-top:5px}
+.backup-status{display:flex;align-items:center;width:auto;margin:0;padding:0;border:0;background:none;font:inherit;font-size:var(--fs-xs);line-height:1.9;color:inherit;text-align:left;cursor:pointer}
+.backup-status:hover .backup-status-text{text-decoration:underline}
+.backup-status.backup-warning{color:var(--red)}
+.backup-status.backup-warning .dot{background:var(--red)}
+.backup-modal-actions{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 16px}
+.backup-modal-heading{margin:0 0 8px;font-size:var(--fs-md,15px)}
 
 .dot {
   display:inline-block;
@@ -1372,6 +1377,7 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 
 .system-guard{position:fixed;inset:0;z-index:var(--z-system-guard);display:grid;place-items:center;padding:24px;background:var(--canvas,#f4f1ec);color:var(--ink,#1f2937)}
 .system-guard[hidden]{display:none!important}
+.startup-blocked .top,.startup-blocked .shell{display:none!important}
 .system-guard-card{width:min(100%,520px);padding:32px;border:1px solid var(--line,#d6d0c6);border-radius:16px;background:var(--paper,#fff);box-shadow:0 18px 60px rgba(17,24,39,.16);text-align:center}
 .system-guard-card h1{margin:12px 0;font-size:22px;line-height:1.35;color:var(--ink,#1f2937)}
 .system-guard-card p{margin:8px 0;color:var(--ink,#1f2937);font-size:15px;line-height:1.75;white-space:pre-line}

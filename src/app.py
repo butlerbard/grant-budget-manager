@@ -6,6 +6,7 @@ import csv
 import base64
 import binascii
 import gc
+import hashlib
 import io
 import json
 import os
@@ -43,8 +44,10 @@ EMAIL_JOBS = {}
 EMAIL_JOBS_LOCK = threading.Lock()
 AUTO_BACKUP_ERROR = ''
 AUTO_BACKUP_FAILED_MESSAGE = '自動備份失敗，這次操作未執行。請確認硬碟空間後再試。'
-AUTO_BACKUP_NAME = re.compile(r'^經費管理_(\d{8})-(\d{6})_(每日|操作前_(?:還原前|刪除專案|(?:匯入預算|匯入核銷|匯入流用|刪除預算|刪除核銷|刪除批次|刪除流用|刪除保費規則|刪除選項|刪除收件人|刪除寄送紀錄)\d+筆))(?:-([2-9]|[1-9]\d+))?\.db$')
 AUTO_BACKUP_LOCK = threading.Lock()
+SCHEMA_VERSION = 1
+STARTUP_ERROR = None
+AUTO_BACKUP_NAME = re.compile(r'^經費管理_(\d{8})-(\d{6})_(每日|升級前_v\d+至v\d+|操作前_(?:還原前|刪除專案|(?:匯入預算|匯入核銷|匯入流用|刪除預算|刪除核銷|刪除批次|刪除流用|刪除保費規則|刪除選項|刪除收件人|刪除寄送紀錄)\d+筆))(?:-([2-9]|[1-9]\d+))?\.db$')
 
 
 def connect():
@@ -76,8 +79,8 @@ def auto_backup_entries():
         match=AUTO_BACKUP_NAME.fullmatch(path.name)
         if not match or not path.is_file():continue
         stamp=f'{match[1]}{match[2]}'
-        kind='每日' if match[3]=='每日' else '操作前'
-        reason='每日備份' if kind=='每日' else match[3][4:]
+        kind='每日' if match[3]=='每日' else '升級前' if match[3].startswith('升級前_') else '操作前'
+        reason='每日備份' if kind=='每日' else f'升級前（版本 {match[3][5:].replace("至v","→").replace("v", "")}）' if kind=='升級前' else match[3][4:]
         entries.append({'name':path.name,'time':f'{match[1][:4]}-{match[1][4:6]}-{match[1][6:]}T{match[2][:2]}:{match[2][2:4]}:{match[2][4:]}',
                         'kind':kind,'reason':reason,'size':path.stat().st_size,'_stamp':stamp,'_sequence':int(match[4] or 1)})
     entries.sort(key=lambda item:(item['_stamp'],item['_sequence']),reverse=True)
@@ -110,7 +113,7 @@ def _create_auto_backup(kind,reason=''):
         os.replace(candidate,target)
         AUTO_BACKUP_ERROR=''
         entries=auto_backup_entries()
-        limit=14 if kind=='每日' else 20
+        limit={'每日':14,'操作前':20,'升級前':5}[kind]
         for old in [entry for entry in entries if entry['kind']==kind][limit:]:
             (folder/old['name']).unlink()
         return target
@@ -163,6 +166,8 @@ def restore_candidate(candidate,payload):
             tables={r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if integrity!='ok' or not {'projects','budget_items','expenses','transfers'}.issubset(tables):
                 raise ValueError('這個檔案不是有效的經費管理備份。請選擇由系統匯出的備份檔。')
+            if check.execute('PRAGMA user_version').fetchone()[0]>SCHEMA_VERSION:
+                raise ValueError('這份備份由較新版本建立，請先更新程式')
             issues=backup_ledger_issues(check)
         finally:check.close()
         if issues and not payload.get('confirm_ledger_issues'):
@@ -206,9 +211,17 @@ def display_error(error):
     return message
 
 
-def initialize():
-    with connect() as db:
-        db.executescript("""
+def execute_schema_sql(db, sql):
+    """Execute schema statements without executescript's implicit commit."""
+    statement = ''
+    for line in sql.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            db.execute(statement)
+            statement = ''
+
+
+BASE_SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS projects(
           id INTEGER PRIMARY KEY, name TEXT NOT NULL, year TEXT DEFAULT '', code TEXT DEFAULT '',
           unit TEXT DEFAULT '', start_date TEXT DEFAULT '', end_date TEXT DEFAULT '', contact TEXT DEFAULT '',
@@ -304,107 +317,16 @@ def initialize():
           report_scope TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('sent','failed')),
           error TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS schema_meta(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-        """)
-        if 'budget_code' not in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')}:
-            db.execute("ALTER TABLE budget_items ADD COLUMN budget_code TEXT NOT NULL DEFAULT ''")
-        estimate_cols={r[1] for r in db.execute('PRAGMA table_info(estimate_rules)')}
-        if not {'source','category'}.issubset(estimate_cols):
-            legacy_rules=[dict(r) for r in db.execute('SELECT id,project_id,subject FROM estimate_rules ORDER BY id')]
-            db.execute('''CREATE TABLE estimate_rules_new(id INTEGER PRIMARY KEY,
-                project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                source TEXT NOT NULL,category TEXT NOT NULL,subject TEXT NOT NULL,
-                budget_subject_id INTEGER REFERENCES budget_subjects(id) ON DELETE RESTRICT,
-                UNIQUE(project_id,source,category,subject))''')
-            for rule in legacy_rules:
-                pairs=list(db.execute('SELECT DISTINCT source,category FROM budget_items WHERE project_id=? AND subject=? ORDER BY source,category',(rule['project_id'],rule['subject'])))
-                for index,pair in enumerate(pairs or [{'source':'','category':''}]):
-                    db.execute('INSERT OR IGNORE INTO estimate_rules_new(id,project_id,source,category,subject) VALUES(?,?,?,?,?)',
-                        (rule['id'] if index==0 else None,rule['project_id'],pair['source'],pair['category'],rule['subject']))
-            db.execute('DROP TABLE estimate_rules')
-            db.execute('ALTER TABLE estimate_rules_new RENAME TO estimate_rules')
-        elif 'rate' in estimate_cols:
-            db.execute('ALTER TABLE estimate_rules DROP COLUMN rate')
-        if 'locked' not in {r[1] for r in db.execute('PRAGMA table_info(transfers)')}:
-            db.execute('ALTER TABLE transfers ADD COLUMN locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1))')
-        if 'status' not in {r[1] for r in db.execute('PRAGMA table_info(transfers)')}:
-            db.execute("ALTER TABLE transfers ADD COLUMN status TEXT NOT NULL DEFAULT 'executed' CHECK(status IN ('planned','executed'))")
-        if 'transfer_lock_date' in {r[1] for r in db.execute('PRAGMA table_info(projects)')}:
-            db.execute('ALTER TABLE projects DROP COLUMN transfer_lock_date')
-        db.executescript("""
-        DROP TRIGGER IF EXISTS email_recipient_project_unit_insert;
-        DROP TRIGGER IF EXISTS email_recipient_project_unit_update;
+"""
+EMAIL_TRIGGER_SQL = """
         CREATE TRIGGER IF NOT EXISTS email_recipient_project_unit_insert BEFORE INSERT ON email_recipients
         WHEN (NEW.unit_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM units WHERE id=NEW.unit_id AND project_id=NEW.project_id)) OR NEW.unit_id IS NULL
         BEGIN SELECT RAISE(ABORT,'收件人所屬單位必須屬於此專案'); END;
         CREATE TRIGGER IF NOT EXISTS email_recipient_project_unit_update BEFORE UPDATE OF project_id,role,unit_id ON email_recipients
         WHEN (NEW.unit_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM units WHERE id=NEW.unit_id AND project_id=NEW.project_id)) OR NEW.unit_id IS NULL
         BEGIN SELECT RAISE(ABORT,'收件人所屬單位必須屬於此專案'); END;
-        """)
-        db.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('default_estimate_rate','2.11')")
-        if not db.execute("SELECT 1 FROM app_settings WHERE key='table_alignments_reset_20261125'").fetchone():
-            db.execute("INSERT INTO app_settings(key,value) VALUES('table_alignments','{}') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-            db.execute("INSERT INTO app_settings(key,value) VALUES('table_alignments_reset_20261125','1')")
-        if not db.execute("SELECT 1 FROM app_settings WHERE key='empty_batches_cleanup_20261126'").fetchone():
-            db.execute("DELETE FROM reimbursement_batches WHERE NOT EXISTS(SELECT 1 FROM expenses WHERE expenses.batch_id=reimbursement_batches.id)")
-            db.execute("INSERT INTO app_settings(key,value) VALUES('empty_batches_cleanup_20261126','1')")
-        install_row=db.execute("SELECT value FROM app_settings WHERE key='smtp_install_id'").fetchone()
-        if not install_row:
-            install_id=secrets.token_hex(16)
-            db.execute("INSERT INTO app_settings(key,value) VALUES('smtp_install_id',?)",(install_id,))
-            smtp_row=db.execute("SELECT username,sender_email FROM email_smtp_settings WHERE id=1").fetchone()
-            legacy_identity=(smtp_row['username'] or smtp_row['sender_email']) if smtp_row else ''
-            if legacy_identity:
-                try:
-                    import keyring
-                    legacy_password=keyring.get_password('project-finance-smtp',_legacy_smtp_keyring_account(legacy_identity))
-                    if legacy_password:keyring.set_password('project-finance-smtp',_smtp_account_for_install(install_id,legacy_identity),legacy_password)
-                except Exception:pass
-        # Keep the project's option IDs stable while the old text columns are
-        # retained for readable exports and the existing UI data contract.
-        for kind, table in (('source','funding_sources'),('owner','units'),('subject','budget_subjects'),('category','budget_attributes')):
-            db.execute(f"INSERT OR IGNORE INTO {table}(id,project_id,name) SELECT id,project_id,value FROM project_options WHERE kind=?",(kind,))
-        for table, column, ref_table in (
-            ('budget_items','funding_source_id','funding_sources'),('budget_items','unit_id','units'),
-            ('budget_items','budget_subject_id','budget_subjects'),('budget_items','budget_attribute_id','budget_attributes'),
-            ('expenses','budget_item_id','budget_items'),('transfers','from_budget_item_id','budget_items'),
-            ('transfers','to_budget_item_id','budget_items'),('estimate_rules','budget_subject_id','budget_subjects')):
-            cols={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
-            if column not in cols:
-                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER REFERENCES {ref_table}(id) ON DELETE RESTRICT")
-        # A budget line is uniquely identified by its project-scoped source,
-        # unit, subject, and attribute. Add the attribute labels to activity
-        # rows so their foreign keys can be checked without guessing.
-        for table, column in (('expenses','category'),('transfers','from_category'),('transfers','to_category')):
-            cols={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
-            if column not in cols:
-                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-        _upgrade_non_reusable_ids(db)
-        db.executescript("""
-        DROP TRIGGER IF EXISTS expense_budget_item_id;
-        DROP TRIGGER IF EXISTS expense_budget_item_id_update;
-        DROP TRIGGER IF EXISTS expense_budget_fk_scope;
-        DROP TRIGGER IF EXISTS transfer_budget_item_ids;
-        DROP TRIGGER IF EXISTS transfer_budget_item_ids_update;
-        DROP TRIGGER IF EXISTS transfer_budget_fk_scope;
-        DROP TRIGGER IF EXISTS transfer_status_check;
-        """)
-        transfer_sql=db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transfers'").fetchone()[0]
-        if 'CHECK(amount > 0)' in transfer_sql or 'amount REAL NOT NULL CHECK(amount > 0)' in transfer_sql:
-            db.execute("""CREATE TABLE transfers_rebuild(
-              id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-              date TEXT NOT NULL, source TEXT NOT NULL, from_owner TEXT NOT NULL, from_subject TEXT NOT NULL,
-              from_category TEXT NOT NULL DEFAULT '', to_owner TEXT NOT NULL, to_subject TEXT NOT NULL,
-              to_category TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'executed' CHECK(status IN ('planned','executed')),
-              amount REAL CHECK((status='planned' AND (amount IS NULL OR amount>=0)) OR (status='executed' AND amount>0)),
-              locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)), note TEXT DEFAULT '',
-              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              from_budget_item_id INTEGER REFERENCES budget_items(id) ON DELETE RESTRICT,
-              to_budget_item_id INTEGER REFERENCES budget_items(id) ON DELETE RESTRICT)""")
-            db.execute("""INSERT INTO transfers_rebuild(id,project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,locked,note,created_at,from_budget_item_id,to_budget_item_id)
-              SELECT id,project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,locked,note,created_at,from_budget_item_id,to_budget_item_id FROM transfers""")
-            db.execute("DROP TABLE transfers")
-            db.execute("ALTER TABLE transfers_rebuild RENAME TO transfers")
-        db.executescript("""
+"""
+LEDGER_TRIGGER_SQL = """
         CREATE TRIGGER IF NOT EXISTS project_option_typed_insert AFTER INSERT ON project_options BEGIN
           INSERT OR IGNORE INTO funding_sources(id,project_id,name) SELECT NEW.id,NEW.project_id,NEW.value WHERE NEW.kind='source';
           INSERT OR IGNORE INTO units(id,project_id,name) SELECT NEW.id,NEW.project_id,NEW.value WHERE NEW.kind='owner';
@@ -496,9 +418,188 @@ def initialize():
         CREATE TRIGGER IF NOT EXISTS estimate_subject_fk_scope BEFORE UPDATE OF budget_subject_id ON estimate_rules BEGIN
           SELECT CASE WHEN NEW.budget_subject_id IS NULL OR NOT EXISTS(SELECT 1 FROM budget_subjects WHERE id=NEW.budget_subject_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'估算科目 ID 不屬於此專案') END;
         END;
-        """)
-        db.execute("INSERT OR IGNORE INTO schema_meta(version) VALUES(2)")
-        db.execute("INSERT OR IGNORE INTO schema_meta(version) VALUES(3)")
+"""
+
+
+def migrate_0_to_1(db):
+    execute_schema_sql(db, BASE_SCHEMA_SQL)
+
+    if 'budget_code' not in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')}:
+        db.execute("ALTER TABLE budget_items ADD COLUMN budget_code TEXT NOT NULL DEFAULT ''")
+    estimate_cols={r[1] for r in db.execute('PRAGMA table_info(estimate_rules)')}
+    if not {'source','category'}.issubset(estimate_cols):
+        legacy_rules=[dict(r) for r in db.execute('SELECT id,project_id,subject FROM estimate_rules ORDER BY id')]
+        db.execute('''CREATE TABLE estimate_rules_new(id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            source TEXT NOT NULL,category TEXT NOT NULL,subject TEXT NOT NULL,
+            budget_subject_id INTEGER REFERENCES budget_subjects(id) ON DELETE RESTRICT,
+            UNIQUE(project_id,source,category,subject))''')
+        for rule in legacy_rules:
+            pairs=list(db.execute('SELECT DISTINCT source,category FROM budget_items WHERE project_id=? AND subject=? ORDER BY source,category',(rule['project_id'],rule['subject'])))
+            for index,pair in enumerate(pairs or [{'source':'','category':''}]):
+                db.execute('INSERT OR IGNORE INTO estimate_rules_new(id,project_id,source,category,subject) VALUES(?,?,?,?,?)',
+                    (rule['id'] if index==0 else None,rule['project_id'],pair['source'],pair['category'],rule['subject']))
+        db.execute('DROP TABLE estimate_rules')
+        db.execute('ALTER TABLE estimate_rules_new RENAME TO estimate_rules')
+    elif 'rate' in estimate_cols:
+        db.execute('ALTER TABLE estimate_rules DROP COLUMN rate')
+    if 'locked' not in {r[1] for r in db.execute('PRAGMA table_info(transfers)')}:
+        db.execute('ALTER TABLE transfers ADD COLUMN locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1))')
+    if 'status' not in {r[1] for r in db.execute('PRAGMA table_info(transfers)')}:
+        db.execute("ALTER TABLE transfers ADD COLUMN status TEXT NOT NULL DEFAULT 'executed' CHECK(status IN ('planned','executed'))")
+    if 'transfer_lock_date' in {r[1] for r in db.execute('PRAGMA table_info(projects)')}:
+        db.execute('ALTER TABLE projects DROP COLUMN transfer_lock_date')
+    db.execute('DROP TRIGGER IF EXISTS email_recipient_project_unit_insert')
+    db.execute('DROP TRIGGER IF EXISTS email_recipient_project_unit_update')
+
+    if not db.execute("SELECT 1 FROM app_settings WHERE key='table_alignments_reset_20261125'").fetchone():
+        db.execute("INSERT INTO app_settings(key,value) VALUES('table_alignments','{}') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        db.execute("INSERT INTO app_settings(key,value) VALUES('table_alignments_reset_20261125','1')")
+    if not db.execute("SELECT 1 FROM app_settings WHERE key='empty_batches_cleanup_20261126'").fetchone():
+        db.execute("DELETE FROM reimbursement_batches WHERE NOT EXISTS(SELECT 1 FROM expenses WHERE expenses.batch_id=reimbursement_batches.id)")
+        db.execute("INSERT INTO app_settings(key,value) VALUES('empty_batches_cleanup_20261126','1')")
+    # Keep the project's option IDs stable while the old text columns are
+    # retained for readable exports and the existing UI data contract.
+    for kind, table in (('source','funding_sources'),('owner','units'),('subject','budget_subjects'),('category','budget_attributes')):
+        db.execute(f"INSERT OR IGNORE INTO {table}(id,project_id,name) SELECT id,project_id,value FROM project_options WHERE kind=?",(kind,))
+    for table, column, ref_table in (
+        ('budget_items','funding_source_id','funding_sources'),('budget_items','unit_id','units'),
+        ('budget_items','budget_subject_id','budget_subjects'),('budget_items','budget_attribute_id','budget_attributes'),
+        ('expenses','budget_item_id','budget_items'),('transfers','from_budget_item_id','budget_items'),
+        ('transfers','to_budget_item_id','budget_items'),('estimate_rules','budget_subject_id','budget_subjects')):
+        cols={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER REFERENCES {ref_table}(id) ON DELETE RESTRICT")
+    # A budget line is uniquely identified by its project-scoped source,
+    # unit, subject, and attribute. Add the attribute labels to activity
+    # rows so their foreign keys can be checked without guessing.
+    for table, column in (('expenses','category'),('transfers','from_category'),('transfers','to_category')):
+        cols={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    _upgrade_non_reusable_ids(db)
+    execute_schema_sql(db, """
+    DROP TRIGGER IF EXISTS expense_budget_item_id;
+    DROP TRIGGER IF EXISTS expense_budget_item_id_update;
+    DROP TRIGGER IF EXISTS expense_budget_fk_scope;
+    DROP TRIGGER IF EXISTS transfer_budget_item_ids;
+    DROP TRIGGER IF EXISTS transfer_budget_item_ids_update;
+    DROP TRIGGER IF EXISTS transfer_budget_fk_scope;
+    DROP TRIGGER IF EXISTS transfer_status_check;
+""")
+
+    transfer_sql=db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='transfers'").fetchone()[0]
+    if 'CHECK(amount > 0)' in transfer_sql or 'amount REAL NOT NULL CHECK(amount > 0)' in transfer_sql:
+        db.execute("""CREATE TABLE transfers_rebuild(
+          id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          date TEXT NOT NULL, source TEXT NOT NULL, from_owner TEXT NOT NULL, from_subject TEXT NOT NULL,
+          from_category TEXT NOT NULL DEFAULT '', to_owner TEXT NOT NULL, to_subject TEXT NOT NULL,
+          to_category TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'executed' CHECK(status IN ('planned','executed')),
+          amount REAL CHECK((status='planned' AND (amount IS NULL OR amount>=0)) OR (status='executed' AND amount>0)),
+          locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)), note TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          from_budget_item_id INTEGER REFERENCES budget_items(id) ON DELETE RESTRICT,
+          to_budget_item_id INTEGER REFERENCES budget_items(id) ON DELETE RESTRICT)""")
+        db.execute("""INSERT INTO transfers_rebuild(id,project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,locked,note,created_at,from_budget_item_id,to_budget_item_id)
+          SELECT id,project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,locked,note,created_at,from_budget_item_id,to_budget_item_id FROM transfers""")
+        db.execute("DROP TABLE transfers")
+        db.execute("ALTER TABLE transfers_rebuild RENAME TO transfers")
+
+
+MIGRATIONS = {1: migrate_0_to_1}
+
+
+def ensure_schema(db):
+    execute_schema_sql(db, BASE_SCHEMA_SQL)
+    execute_schema_sql(db, EMAIL_TRIGGER_SQL)
+    execute_schema_sql(db, LEDGER_TRIGGER_SQL)
+    db.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('default_estimate_rate','2.11')")
+    install_row=db.execute("SELECT value FROM app_settings WHERE key='smtp_install_id'").fetchone()
+    if not install_row:
+        install_id=secrets.token_hex(16)
+        db.execute("INSERT INTO app_settings(key,value) VALUES('smtp_install_id',?)",(install_id,))
+        smtp_row=db.execute("SELECT username,sender_email FROM email_smtp_settings WHERE id=1").fetchone()
+        legacy_identity=(smtp_row['username'] or smtp_row['sender_email']) if smtp_row else ''
+        if legacy_identity:
+            try:
+                import keyring
+                legacy_password=keyring.get_password('project-finance-smtp',_legacy_smtp_keyring_account(legacy_identity))
+                if legacy_password:keyring.set_password('project-finance-smtp',_smtp_account_for_install(install_id,legacy_identity),legacy_password)
+            except Exception:pass
+
+
+def database_state(path):
+    with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True)) as db:
+        version=db.execute('PRAGMA user_version').fetchone()[0]
+        has_tables=bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone())
+        return version,has_tables
+
+
+def upgrade_database(db, old_version):
+    db.execute('PRAGMA foreign_keys=OFF')
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        for version in range(old_version + 1, SCHEMA_VERSION + 1):
+            MIGRATIONS[version](db)
+        ensure_schema(db)
+        violations=list(db.execute('PRAGMA foreign_key_check'))
+        if violations:raise RuntimeError(f'資料庫外鍵檢查失敗：{[tuple(r) for r in violations[:5]]}')
+        integrity=db.execute('PRAGMA integrity_check').fetchone()[0]
+        if integrity!='ok':raise RuntimeError(f'資料庫完整性檢查失敗：{integrity}')
+        db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.execute('PRAGMA foreign_keys=ON')
+
+
+class StartupDatabaseError(Exception):
+    def __init__(self, kind, detail='', backup='', version=0):
+        super().__init__(detail)
+        self.kind=kind
+        self.detail=detail
+        self.backup=backup
+        self.version=version
+
+    def payload(self):
+        return {'kind':self.kind,'detail':self.detail,'backup':self.backup,
+                'version':self.version,'supported_version':SCHEMA_VERSION}
+
+
+def initialize():
+    existed=DB_PATH.exists()
+    if existed:
+        try:version,has_tables=database_state(DB_PATH)
+        except sqlite3.DatabaseError as error:
+            raise StartupDatabaseError('upgrade',str(error)) from error
+        if version>SCHEMA_VERSION:
+            raise StartupDatabaseError('newer',version=version)
+    else:
+        version=0;has_tables=False
+    backup=None
+    original_hash=None
+    if has_tables and version<SCHEMA_VERSION:
+        try:
+            original_hash=hashlib.sha256(DB_PATH.read_bytes()).digest()
+            backup=create_auto_backup('升級前',f'v{version}至v{SCHEMA_VERSION}')
+        except Exception as error:
+            raise StartupDatabaseError('upgrade',str(error),str(backup or '')) from error
+    try:
+        with connect() as db:
+            if version<SCHEMA_VERSION:
+                upgrade_database(db,version)
+            else:
+                ensure_schema(db)
+    except Exception as error:
+        if version<SCHEMA_VERSION:
+            if backup and DB_PATH.exists() and hashlib.sha256(DB_PATH.read_bytes()).digest()!=original_hash:
+                recovery=DB_PATH.with_name('經費管理.upgrade-recovery.db')
+                shutil.copy2(backup,recovery)
+                os.replace(recovery,DB_PATH)
+            raise StartupDatabaseError('upgrade',str(error),str(backup or '')) from error
+        raise
 
 
 def _upgrade_non_reusable_ids(db):
@@ -516,10 +617,7 @@ def _upgrade_non_reusable_ids(db):
         'reimbursement_batches': max([db.execute('SELECT COALESCE(MAX(id),0) FROM reimbursement_batches').fetchone()[0],db.execute('SELECT COALESCE(MAX(batch_id),0) FROM expense_delete_log').fetchone()[0]]),
         'expenses': max([db.execute('SELECT COALESCE(MAX(id),0) FROM expenses').fetchone()[0],db.execute('SELECT COALESCE(MAX(original_expense_id),0) FROM expense_delete_log').fetchone()[0]]),
     }
-    db.commit()
-    db.execute('PRAGMA foreign_keys=OFF')
     try:
-        db.execute('BEGIN IMMEDIATE')
         # Triggers attached to expenses reference reimbursement_batches.
         # Drop them before replacing the parent table; initialize() recreates
         # them after the migration has completed.
@@ -536,12 +634,8 @@ def _upgrade_non_reusable_ids(db):
             db.execute('INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)',(table,high[table]))
         violations=list(db.execute('PRAGMA foreign_key_check'))
         if violations: raise RuntimeError(f'資料表編號升級後外鍵檢查失敗：{[tuple(r) for r in violations[:5]]}')
-        db.commit()
     except Exception:
-        db.rollback()
         raise
-    finally:
-        db.execute('PRAGMA foreign_keys=ON')
 
 
 def fnum(x):
@@ -2561,6 +2655,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host','').lower() not in {f'{HOST}:{PORT}'.lower(),f'localhost:{PORT}'.lower()}:
             self.send(403,json.dumps({'error':'請從本機系統頁面連線'},ensure_ascii=False));return
         path=urlparse(self.path).path
+        if STARTUP_ERROR and path.startswith('/api/') and path!='/api/health':
+            self.send(503,json.dumps({'error':STARTUP_ERROR.detail or '資料庫無法開啟','startup_error':STARTUP_ERROR.payload()},ensure_ascii=False));return
         if path=='/api/health':
             self.send(200,json.dumps({'ok':True},ensure_ascii=False));return
         elif path=='/api/email/progress':
@@ -2594,7 +2690,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/api/auto-backups':
             try:
                 entries=auto_backup_entries()
-                self.send(200,json.dumps({'path':str(auto_backup_directory()),'backups':[{key:value for key,value in entry.items() if not key.startswith('_')} for entry in entries]},ensure_ascii=False))
+                self.send(200,json.dumps({'path':str(auto_backup_directory()),'db_path':str(DB_PATH),'backups':[{key:value for key,value in entry.items() if not key.startswith('_')} for entry in entries]},ensure_ascii=False))
             except Exception as error:self.send(400,json.dumps({'error':display_error(error)},ensure_ascii=False))
         elif path=='/api/estimate-export':
             from urllib.parse import parse_qs
@@ -2741,6 +2837,8 @@ class Handler(BaseHTTPRequestHandler):
         allowed_hosts={f'{HOST}:{PORT}'.lower(),f'localhost:{PORT}'.lower()}
         if host not in allowed_hosts or (origin and urlparse(origin).netloc.lower() not in allowed_hosts):
             self.send(403,json.dumps({'error':'請從本機系統頁面送出請求'},ensure_ascii=False));return
+        if STARTUP_ERROR:
+            self.send(503,json.dumps({'error':STARTUP_ERROR.detail or '資料庫無法開啟','startup_error':STARTUP_ERROR.payload()},ensure_ascii=False));return
         if self.headers.get_content_type()!='application/json':
             self.send(415,json.dumps({'error':'請求格式必須是 JSON'},ensure_ascii=False));return
         length=int(self.headers.get('Content-Length',0)); raw=self.rfile.read(length)
@@ -2973,8 +3071,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    initialize()
-    daily_auto_backup()
+    global STARTUP_ERROR
+    try:
+        initialize()
+    except StartupDatabaseError as error:
+        STARTUP_ERROR=error
+        if error.kind=='newer':
+            print(f'請更新程式\n這份資料由較新版本建立（資料版本 {error.version}，程式支援到 {SCHEMA_VERSION}）。為避免寫壞資料，已停止開啟。')
+        else:
+            print(f'資料升級失敗，已還原\n新版程式轉換資料時發生錯誤。資料已還原為升級前的狀態，沒有遺失。請先改用舊版程式，並把下列檔案交給維護者。\n升級前備份：{error.backup}\n錯誤訊息：{error.detail}')
+    else:
+        daily_auto_backup()
     server=ThreadingHTTPServer((HOST,PORT),Handler)
     url=f'http://{HOST}:{PORT}'
     # 每次啟動使用新的網址識別碼，讓瀏覽器重用舊分頁時也能辨認為新啟動。

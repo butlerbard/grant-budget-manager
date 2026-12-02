@@ -44,7 +44,7 @@
 <div class="tbl"><table>
 <thead><tr><th>我想要</th><th>怎麼做</th><th>詳細說明</th></tr></thead>
 <tbody>
-<tr><td>建立新專案</td><td>頂端按 <span class="ui">＋ 新增專案</span></td><td><a href="#projects">所有專案</a></td></tr>
+<tr><td>建立新專案</td><td>「所有專案」頁按 <span class="ui">＋ 新增專案</span></td><td><a href="#projects">所有專案</a></td></tr>
 <tr><td>修改專案日期、名稱或經費總額</td><td>進入專案後，按頂端專案選單旁的齒輪按鈕（⚙）</td><td><a href="#projects">所有專案</a></td></tr>
 <tr><td>編列預算</td><td><span class="ui">專案經費</span> → <span class="ui">＋ 新增預算</span>，或用 <span class="ui">匯入資料</span> 的「預算」頁籤</td><td><a href="#budget">專案經費</a></td></tr>
 <tr><td>查某個科目還剩多少錢</td><td><span class="ui">專案經費</span> → <span class="ui">預算明細</span> 看「可用餘額」欄</td><td><a href="#budget">專案經費</a></td></tr>
@@ -67,7 +67,7 @@
 <tr><td>產生 Excel、PDF 報表</td><td><span class="ui">匯出資料</span></td><td><a href="#export">匯出資料</a></td></tr>
 <tr><td>用 Excel 一次匯入很多筆</td><td>左側「匯入與匯出」→ <span class="ui">匯入資料</span>，選擇「預算／核銷／流用」頁籤</td><td><a href="#import">匯入資料</a></td></tr>
 <tr><td>匯入錯了要撤回</td><td>系統沒有撤銷鍵，見「出錯補救」</td><td><a href="#recovery">出錯補救</a></td></tr>
-<tr><td>備份資料</td><td>左側下方 <span class="ui">下載資料庫備份</span></td><td><a href="#backup">備份與還原</a></td></tr>
+<tr><td>備份資料</td><td>左側下方備份狀態 → <span class="ui">下載資料庫備份</span></td><td><a href="#backup">備份與還原</a></td></tr>
 <tr><td>搬到另一台電腦</td><td>備份 → 新電腦啟動系統 → 還原 → 重新輸入寄件密碼</td><td><a href="#workflows">常用流程</a></td></tr>
 <tr><td>月底對帳</td><td>處理待核銷 → 檢查超支 → 匯出報表 → 備份</td><td><a href="#workflows">常用流程</a></td></tr>
 <tr><td>專案結案</td><td>清掉待核銷與規劃中流用 → 匯出最終報表 → 備份</td><td><a href="#workflows">常用流程</a></td></tr>
@@ -89,15 +89,15 @@
 <div class="tbl"><table>
 <thead><tr><th>位置</th><th>內容</th></tr></thead>
 <tbody>
-<tr><td>頂端列</td><td><span class="ui">目前專案</span> 下拉選單切換專案；齒輪按鈕（⚙）修改目前專案的資料；<span class="ui">主題</span> 選單切換淺色、深色或自訂顏色；<span class="ui">＋ 新增專案</span> 建立專案；左上角圖示可點選更換。</td></tr>
+<tr><td>頂端列</td><td><span class="ui">目前專案</span> 下拉選單切換專案；齒輪按鈕（⚙）修改目前專案的資料；<span class="ui">主題</span> 選單切換淺色、深色或自訂顏色；左上角圖示可點選更換。</td></tr>
 <tr><td>左側導覽</td><td>各功能頁面。</td></tr>
-<tr><td>左側下方</td><td><span class="ui">下載資料庫備份</span> 及 <span class="ui">還原資料庫備份</span>。</td></tr>
+<tr><td>左側下方</td><td>備份狀態（例如「已備份 今天 09:12」，失敗時顯示紅色「備份失敗」）。點開 <span class="ui">資料與備份</span> 視窗，可下載備份、從檔案還原，或從自動備份清單還原。</td></tr>
 </tbody></table></div>
 <p>在 <span class="ui">所有專案</span> 頁時，左側只顯示 <span class="ui">所有專案</span>。按專案的 <span class="ui">瀏覽</span> 進入專案後，才會出現其他功能。</p>
 
 <h3>第一次使用的設定順序</h3>
 <ol class="steps">
-<li><b>建立專案</b><p>按 <span class="ui">＋ 新增專案</span> 填寫基本資料。系統會自動建立 5 個預設選項：經費類別「補助款」「自籌款」，經費屬性「人事費」「業務費」「資本門」。</p></li>
+<li><b>建立專案</b><p>在「所有專案」頁按 <span class="ui">＋ 新增專案</span> 填寫基本資料。系統會自動建立 5 個預設選項：經費類別「補助款」「自籌款」，經費屬性「人事費」「業務費」「資本門」。</p></li>
 <li><b>建立單位與預算科目</b><p>到 <span class="ui">選項資料</span> 新增單位和預算科目，這兩種沒有預設值。如果下一步要匯入預算，可以略過，因為預算匯入會自動建立缺少的選項。</p></li>
 <li><b>編列預算</b><p>到 <span class="ui">匯入資料</span> 的「預算」頁籤匯入，或到 <span class="ui">專案經費</span> 切換至 <span class="ui">預算明細</span> 逐筆新增。</p></li>
 <li><b>核對預算</b><p>在 <span class="ui">專案經費</span> 的總表或明細確認金額無誤後，再開始登錄核銷與流用。</p></li>
@@ -190,7 +190,7 @@
 <h3>匯出專案清單</h3>
 <p>在清單右上方選 <span class="ui">匯出狀態</span> 和 <span class="ui">格式</span>（Excel、Markdown、PDF），按 <span class="ui">匯出專案</span>。</p>
 <h3>新增專案</h3>
-<p>按 <span class="ui">＋ 新增專案</span>，填寫以下欄位後儲存：</p>
+<p>在「所有專案」頁按 <span class="ui">＋ 新增專案</span>，填寫以下欄位後儲存：</p>
 <div class="tbl"><table>
 <thead><tr><th>欄位</th><th>說明</th></tr></thead>
 <tbody>
@@ -585,16 +585,16 @@
 <h2><span class="no">15</span>備份與還原</h2>
 <p>保存完整資料，並在需要時還原。</p>
 <h3>下載備份</h3>
-<p>按左側下方的 <span class="ui">下載資料庫備份</span>，會下載一個 <code>.db</code> 檔，內含所有專案的資料，以及主題、背景圖片等設定。建議定期備份，並在刪除專案、取代預算、還原等重大操作前先備份。</p>
+<p>點左側下方的備份狀態（例如「已備份 今天 09:12」），在「資料與備份」視窗按 <span class="ui">下載資料庫備份</span>，會下載一個 <code>.db</code> 檔，內含所有專案的資料，以及主題、背景圖片等設定。建議定期備份，並在刪除專案、取代預算、還原等重大操作前先備份。</p>
 <h3>還原備份</h3>
 <div class="callout danger"><b>還原會用備份檔完整取代目前所有資料</b><p>操作前請確認選的是正確的備份檔。</p></div>
 <ol class="steps">
-<li><b>按左側下方的 <span class="ui">還原資料庫備份</span>，選擇備份檔（<code>.db</code> 或 <code>.sqlite</code>）</b></li>
+<li><b>點左側下方的備份狀態（例如「已備份 今天 09:12」），在「資料與備份」視窗按 <span class="ui">從檔案還原…</span>，選擇備份檔（<code>.db</code> 或 <code>.sqlite</code>）</b></li>
 <li><b>在確認視窗按「確定」</b></li>
 <li><b>系統檢查備份內容</b><p>如果發現帳務問題（例如核銷超過額度），會在「備份帳務問題」視窗逐項列出。按 <span class="ui">取消</span> 不會變更任何資料；按 <span class="ui">仍要還原</span> 才會繼續。</p></li>
 <li><b>還原完成後，畫面會回到「所有專案」</b></li>
 </ol>
-<p>還原前，系統會把目前的資料另存成 <code>data/經費管理.before-restore.db</code>。萬一選錯備份檔，可以再用 <span class="ui">還原資料庫備份</span> 選擇這個檔案救回來。</p>
+<p>還原前，系統會把目前的資料另存成 <code>data/經費管理.before-restore.db</code>。萬一選錯備份檔，可以再用 <span class="ui">從檔案還原…</span> 選擇這個檔案救回來。</p>
 <p>系統運作時，不要用其他程式直接修改資料庫檔案。</p>
 </section>
 
@@ -622,7 +622,7 @@
 <ol class="steps">
 <li><b>在舊電腦按 <span class="ui">下載資料庫備份</span></b></li>
 <li><b>把整個系統資料夾複製到新電腦，雙擊「啟動經費管理.bat」</b><p>新電腦需要先安裝 Python。</p></li>
-<li><b>在新電腦按 <span class="ui">還原資料庫備份</span>，選擇剛才的備份檔</b></li>
+<li><b>在新電腦按 <span class="ui">從檔案還原…</span>，選擇剛才的備份檔</b></li>
 <li><b>重新輸入寄件密碼</b><p>到 <span class="ui">Email報表</span> → <span class="ui">寄件設定</span> 輸入，因為密碼不會跟著備份移動。</p></li>
 </ol>
 </section>
@@ -633,7 +633,7 @@
 <div class="tbl"><table>
 <thead><tr><th>發生什麼事</th><th>怎麼補救</th></tr></thead>
 <tbody>
-<tr><td>匯入錯了</td><td>系統<span class="key">沒有撤銷匯入</span>的功能。匯入前有備份的話，用 <span class="ui">還原資料庫備份</span> 還原。沒有備份時，到清單中找出這些資料逐一刪除或修改。預算如果還沒有核銷和流用，可以用「取代本專案全部預算」重新匯入正確的檔案。</td></tr>
+<tr><td>匯入錯了</td><td>系統<span class="key">沒有撤銷匯入</span>的功能。匯入前有備份的話，用 <span class="ui">從檔案還原…</span> 還原。沒有備份時，到清單中找出這些資料逐一刪除或修改。預算如果還沒有核銷和流用，可以用「取代本專案全部預算」重新匯入正確的檔案。</td></tr>
 <tr><td>核銷的單位、科目或金額填錯</td><td>在 <span class="ui">核銷紀錄</span> 該列按 <span class="ui">編輯</span> 修改。</td></tr>
 <tr><td>登錄日期填錯</td><td>開啟批次面板，按 <span class="ui">編輯批次</span> 修改。整批明細會一起變更。</td></tr>
 <tr><td>明細放錯批次</td><td>明細<span class="key">不能移到其他批次</span>。請刪除後，在正確的批次重新新增。</td></tr>
@@ -641,7 +641,7 @@
 <tr><td>刪錯核銷</td><td>刪除<span class="key">無法復原</span>。從 <span class="ui">其他功能</span> 按 <span class="ui">刪除紀錄</span> 查看原本的內容，再重新新增；或還原刪除前的備份。</td></tr>
 <tr><td>已流用的內容填錯</td><td>按 <span class="ui">編輯</span> 修改。已鎖定的話，先 <span class="ui">解鎖</span>。</td></tr>
 <tr><td>選項名稱打錯</td><td>到 <span class="ui">選項資料</span> 按 <span class="ui">編輯</span> 改名，相關資料會一起更新。</td></tr>
-<tr><td>還原時選錯備份檔</td><td>用 <span class="ui">還原資料庫備份</span> 選擇 <code>data/經費管理.before-restore.db</code>。</td></tr>
+<tr><td>還原時選錯備份檔</td><td>用 <span class="ui">從檔案還原…</span> 選擇 <code>data/經費管理.before-restore.db</code>。</td></tr>
 <tr><td>Email 寄錯人或寄錯內容</td><td>已寄出的郵件<span class="key">無法收回</span>，請另行聯絡收件人。</td></tr>
 </tbody></table></div>
 <h3>系統做不到的事</h3>
