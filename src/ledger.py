@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import re
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+
+def round_amount(x):
+    try:
+        raw=str(x if x is not None else '').strip()
+        if isinstance(x,(int,float,Decimal)) and not isinstance(x,bool):value=Decimal(raw)
+        else:
+            if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?',raw):
+                raise ValueError('金額格式不正確，請輸入數字，例如 2000 或 2,000')
+            value=Decimal(raw.replace(',',''))
+        return int(value.to_integral_value(rounding=ROUND_HALF_UP))
+    except (InvalidOperation,ValueError,TypeError,OverflowError):
+        raise ValueError('金額格式不正確，請輸入數字，例如 2000 或 2,000')
+
+
+class LedgerCapError(ValueError):
+    def __init__(self,label,deficit,detail='',problem='不夠用'):
+        self.label=label;self.deficit=round_amount(deficit)
+        if '科目' in label:advice='可先從同控管組的其他科目流用，或調整金額與規劃圈存。'
+        elif '控管組' in label:advice='可先從其他控管組流用進來，或調整金額與規劃圈存。'
+        elif '單位' in label:advice='請調整流出單位或金額，以符合單位額度。'
+        elif '經費類別' in label:advice='請調整經費類別預算或本次金額。'
+        else:advice='請調整專案預算或本次金額。'
+        state='';custom_advice=''
+        if detail:
+            parts=[part.strip() for part in detail.split('。') if part.strip()]
+            if parts and parts[0].startswith(('這次','本次','本批','本列')):state=parts.pop(0)+'。'
+            if parts:custom_advice='。'.join(parts)+'。'
+        super().__init__(f'{label}{problem}，還差 {self.deficit:,} 元。{state}{custom_advice or advice}')
+
+
+def cross_unit_reservations(db,pid):
+    rows=db.execute("SELECT from_owner,source,from_category,COALESCE(to_owner,'') to_owner,SUM(amount) amount FROM transfers WHERE project_id=? AND status='planned' AND from_budget_item_id IS NOT NULL AND amount>0 GROUP BY from_owner,source,from_category,COALESCE(to_owner,'')",(pid,))
+    owner={};combo={}
+    for r in rows:
+        amount=round_amount(r['amount'])
+        if r['to_owner']!=r['from_owner']:owner[r['from_owner']]=owner.get(r['from_owner'],0)+amount
+        key=(r['from_owner'],r['source'],r['from_category']);combo[key]=combo.get(key,0)+amount
+    return owner,combo
+
+
+def planned_reservation_message(db,pid,combo,book_balance,reserved,action='核銷'):
+    owner,source,category=combo
+    items=[item for item in totals(db,pid) if (item['owner'],item['source'],item['category'])==combo]
+    group_budget=sum(item['budget'] for item in items)
+    confirmed=sum(item['confirmed_spent'] for item in items)
+    pending=sum(item['pending_spent'] for item in items)
+    plans=list(db.execute("SELECT from_subject,to_owner,to_category,to_subject,amount FROM transfers WHERE project_id=? AND status='planned' AND from_budget_item_id IS NOT NULL AND amount>0 AND from_owner=? AND source=? AND from_category=? ORDER BY id",(pid,owner,source,category)))
+    sources=[]
+    for row in plans:
+        target='／'.join((row['to_owner'] or '單位未指定',row['to_category'] or '屬性未指定',row['to_subject'] or '科目未指定'))
+        sources.append(f"{row['from_subject']} → {target} {round_amount(row['amount']):,} 元")
+    sources='、'.join(sources)
+    detail=f'規劃圈存共 {reserved:,} 元' + (f'，來源：{sources}。' if sources else '。')
+    return f'控管組「{owner}／{source}／{category}」可用 {max(0,book_balance-reserved):,} 元（預算 {group_budget:,}－已核銷 {confirmed:,}－待核銷 {pending:,}－規劃圈存 {reserved:,}）。{detail}如需動用，請先調整相關規劃。'
+
+
+class ExpenseCapRoom:
+    def __init__(self,project,source,owner,combo,combo_reserved):
+        self.project=project
+        self.source=source
+        self.owner=owner
+        self.combo=combo
+        self.combo_reserved=combo_reserved
+
+    def release(self,owner,source,category,amount):
+        self.project+=amount
+        self.source[source]=self.source.get(source,0)+amount
+        self.owner[owner]=self.owner.get(owner,0)+amount
+        combo=(owner,source,category)
+        self.combo[combo]=self.combo.get(combo,0)+amount
+
+    def take(self,owner,source,category,amount):
+        self.project-=amount
+        self.source[source]=self.source.get(source,0)-amount
+        self.owner[owner]=self.owner.get(owner,0)-amount
+        combo=(owner,source,category)
+        self.combo[combo]=self.combo.get(combo,0)-amount
+
+
+def expense_cap_room(db,pid):
+    project=db.execute('SELECT total_budget FROM projects WHERE id=?',(pid,)).fetchone()
+    initial=sum(round_amount(row['initial']) for row in db.execute('SELECT initial FROM budget_items WHERE project_id=?',(pid,)))
+    project_limit=min(round_amount(project['total_budget']),initial)
+    source={row['source']:round_amount(row['total']) for row in db.execute('SELECT source,SUM(initial) total FROM budget_items WHERE project_id=? GROUP BY source',(pid,))}
+    owner={};combo={}
+    for item in totals(db,pid):
+        owner[item['owner']]=owner.get(item['owner'],0)+item['budget']
+        key=(item['owner'],item['source'],item['category'])
+        combo[key]=combo.get(key,0)+item['budget']
+    owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
+    for key,amount in owner_reserved.items():owner[key]=owner.get(key,0)-amount
+    for key,amount in combo_reserved.items():combo[key]=combo.get(key,0)-amount
+    spent=0
+    for row in db.execute('SELECT owner,source,category,SUM(amount) total FROM expenses WHERE project_id=? AND voided=0 GROUP BY owner,source,category',(pid,)):
+        amount=round_amount(row['total']);spent+=amount
+        source[row['source']]=source.get(row['source'],0)-amount
+        owner[row['owner']]=owner.get(row['owner'],0)-amount
+        key=(row['owner'],row['source'],row['category'])
+        combo[key]=combo.get(key,0)-amount
+    return ExpenseCapRoom(project_limit-spent,source,owner,combo,combo_reserved)
+
+
+def check_expense_room(db,pid,room,owner,source,category,amount,*,prefix='',detail='',planned_prefix=''):
+    combo=(owner,source,category)
+    checks=(('全專案控管額度',room.project),
+            (f'經費類別「{source}」控管額度',room.source.get(source,0)),
+            (f'單位「{owner}」控管額度',room.owner.get(owner,0)),
+            (f'控管組「{owner}／{source}／{category}」',room.combo.get(combo,0)))
+    for level,(label,left) in enumerate(checks):
+        if amount<=left:continue
+        if level==3:
+            reserved=room.combo_reserved.get(combo,0)
+            if reserved and amount<=left+reserved:
+                raise ValueError(planned_prefix+planned_reservation_message(db,pid,combo,left+reserved,reserved))
+        raise LedgerCapError(prefix+label,amount-left,detail)
+
+
+def expense_subject_overspend(db,pid,item_id,amount,*,old_item_id=None,old_amount=0,old_confirmed=False):
+    item=next((row for row in totals(db,pid) if row['id']==item_id),None)
+    if not item:return {'available':0,'excess':max(0,amount),'company_after':-amount}
+    released=old_amount if old_item_id==item_id else 0
+    available=item['available_balance']+released
+    confirmed_released=released if old_confirmed else 0
+    return {'available':available,'excess':max(0,amount-available),
+            'company_after':item['company_balance']+confirmed_released-amount}
+
+
+def batch_subject_overdraws(db,pid,batch_id,submitted_date):
+    if not submitted_date or submitted_date>date.today().isoformat():return []
+    batch=db.execute('SELECT submitted_date FROM reimbursement_batches WHERE id=? AND project_id=?',(batch_id,pid)).fetchone()
+    before=batch['submitted_date'] or ''
+    was_confirmed=bool(re.fullmatch(r'\d{4}-\d{2}-\d{2}',before) and before<=date.today().isoformat())
+    items={item['id']:item for item in totals(db,pid)}
+    affected={}
+    for row in db.execute('SELECT budget_item_id,voucher_date FROM expenses WHERE project_id=? AND batch_id=? AND voided=0',(pid,batch_id)):
+        if not row['voucher_date'] or was_confirmed:continue
+        item=items.get(row['budget_item_id'])
+        if item and item['available_balance']<0:
+            affected[item['id']]={'subject':item['subject'],'excess':-item['available_balance']}
+    return list(affected.values())
+
+
+def validate_ledger_caps(db,pid):
+    issue=check_ledger_caps(db,pid)
+    if issue:raise issue['error']
+
+
+def ledger_cap_balances(db,pid):
+    items=totals(db,pid);owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
+    result={('project',):sum(x['budget']-x['spent'] for x in items)}
+    for item in items:
+        value=item['budget']-item['spent']
+        for key in (('owner',item['owner']),('source',item['source']),('combo',item['owner'],item['source'],item['category'])):
+            result[key]=result.get(key,0)+value
+    for owner,amount in owner_reserved.items():result[('owner',owner)]=result.get(('owner',owner),0)-amount
+    for key,amount in combo_reserved.items():result[('combo',*key)]=result.get(('combo',*key),0)-amount
+    return result
+
+
+def validate_reserved_funding(db,pid):
+    for item in totals(db,pid):
+        if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
+            raise LedgerCapError(f'科目「{item["subject"]}」的公司帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃圈存')
+
+
+def execution_ratio(spent,budget):
+    return abs(spent)/budget if budget>0 else None
+
+
+def totals(db, project_id):
+    rows=db.execute("""
+      SELECT b.*,fs.name AS source_label,u.name AS owner_label,bs.name AS subject_label,ba.name AS category_label,
+        COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.to_budget_item_id=b.id AND t.status='executed'),0) AS incoming,
+        COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='executed'),0) AS outgoing,
+        COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='planned'),0) AS reserved_out,
+        COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.budget_item_id=b.id AND e.voided=0),0) AS spent,
+        COALESCE((SELECT SUM(e.amount) FROM expenses e JOIN reimbursement_batches rb ON rb.id=e.batch_id WHERE e.budget_item_id=b.id AND e.voided=0 AND rb.submitted_date<>'' AND date(rb.submitted_date)=rb.submitted_date AND rb.submitted_date<=date('now','localtime') AND e.voucher_date<>'' AND date(e.voucher_date)=e.voucher_date),0) AS confirmed_spent
+      FROM budget_items b
+      LEFT JOIN funding_sources fs ON fs.id=b.funding_source_id
+      LEFT JOIN units u ON u.id=b.unit_id
+      LEFT JOIN budget_subjects bs ON bs.id=b.budget_subject_id
+      LEFT JOIN budget_attributes ba ON ba.id=b.budget_attribute_id
+      WHERE b.project_id=? ORDER BY source_label,subject_label,owner_label
+    """,(project_id,)).fetchall()
+    result=[]
+    for row in rows:
+        item=dict(row); item['source']=item.pop('source_label') or item['source']; item['owner']=item.pop('owner_label') or item['owner']; item['subject']=item.pop('subject_label') or item['subject']; item['category']=item.pop('category_label') or item['category']
+        item['incoming']=round_amount(item['incoming']); item['outgoing']=round_amount(item['outgoing']); item['spent']=round_amount(item['spent'])
+        item['reserved_out']=round_amount(item['reserved_out']); item['confirmed_spent']=round_amount(item.get('confirmed_spent',0)); item['pending_spent']=item['spent']-item['confirmed_spent']; item['budget']=round_amount(item['initial'])+item['incoming']-item['outgoing']; item['balance']=item['budget']-item['spent']; item['company_balance']=item['budget']-item['confirmed_spent']; item['available_balance']=item['balance']-item['reserved_out']; item['transfer_room']=item['company_balance']-item['reserved_out']; item['rate']=execution_ratio(item['spent'],item['budget'])
+        result.append(item)
+    return result
+
+def check_ledger_caps(db, pid, scope='all', *, owner=None, source=None, category=None,
+                      levels=None, labels=None, detail='', project_limit=None,
+                      planned_action='核銷或流出'):
+    """Return the first cap failure in the requested scope, or None.
+
+    scope selects an exact cap ('combo', 'owner', 'source', 'project') or all
+    caps. levels can order several affected caps without inspecting unrelated
+    combinations. The returned exception preserves the existing message.
+    """
+    items=totals(db,pid)
+    owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
+    balances={}
+    for item in items:
+        value=item['budget']-item['spent']
+        for key in (('project',),('source',item['source']),('owner',item['owner']),
+                    ('combo',item['owner'],item['source'],item['category'])):
+            balances[key]=balances.get(key,0)+value
+    # Only existing budget groups are checked, same as the former validate_ledger_caps.
+    for name,amount in owner_reserved.items():
+        key=('owner',name)
+        if key in balances:balances[key]-=amount
+    for combo,amount in combo_reserved.items():
+        key=('combo',*combo)
+        if key in balances:balances[key]-=amount
+    if project_limit is not None:
+        balances[('project',)]=project_limit-sum(item['spent'] for item in items)
+    if levels is not None:
+        keys=[]
+        for level in levels:
+            if level=='project':keys.append(('project',))
+            elif level=='source':keys.append(('source',source))
+            elif level=='owner':keys.append(('owner',owner))
+            elif level=='combo':keys.append(('combo',owner,source,category))
+    elif scope=='all':
+        keys=sorted((key for key in balances if key[0]=='combo'))
+        keys+=sorted((key for key in balances if key[0]=='owner'))
+        keys+=sorted((key for key in balances if key[0]=='source'))
+        keys.append(('project',))
+    elif scope=='project':keys=[('project',)]
+    elif scope=='source':keys=[('source',source)]
+    elif scope=='owner':keys=[('owner',owner)]
+    elif scope=='combo':keys=[('combo',owner,source,category)]
+    else:raise ValueError('未知的額度檢查範圍')
+    labels=labels or {}
+    for key in keys:
+        balance=balances.get(key,0)
+        if balance>=0:continue
+        level=key[0]
+        default={'project':'全專案','source':f'經費類別「{key[1]}」',
+                 'owner':f'單位「{key[1]}」',
+                 'combo':f'控管組「{key[1]}／{key[2]}／{key[3]}」'}[level]
+        label=labels.get(level,default)
+        error=LedgerCapError(label,-balance,detail)
+        if level=='combo':
+            combo=key[1:]
+            reserved=combo_reserved.get(combo,0)
+            book_balance=balance+reserved
+            if reserved and book_balance>=0:
+                error=ValueError(planned_reservation_message(db,pid,combo,book_balance,reserved,planned_action))
+        return {'level':level,'combination':key[1:],'deficit':-balance,
+                'message':str(error),'error':error}
+    return None

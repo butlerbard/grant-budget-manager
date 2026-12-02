@@ -498,6 +498,7 @@ select:focus,input:focus,textarea:focus {
   color:var(--red);
   font-weight:600
 }
+.expense-limit-cap{color:var(--accent);font-weight:700}
 
 .badge {
   display:inline-flex;
