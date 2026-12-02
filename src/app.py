@@ -92,7 +92,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS budget_items(
           id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
           source TEXT NOT NULL, owner TEXT NOT NULL, subject TEXT NOT NULL, category TEXT DEFAULT '',
-          initial REAL NOT NULL DEFAULT 0,
+          initial REAL NOT NULL DEFAULT 0, budget_code TEXT NOT NULL DEFAULT '',
           funding_source_id INTEGER REFERENCES funding_sources(id) ON DELETE RESTRICT,
           unit_id INTEGER REFERENCES units(id) ON DELETE RESTRICT,
           budget_subject_id INTEGER REFERENCES budget_subjects(id) ON DELETE RESTRICT,
@@ -180,6 +180,8 @@ def initialize():
           error TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS schema_meta(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         """)
+        if 'budget_code' not in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')}:
+            db.execute("ALTER TABLE budget_items ADD COLUMN budget_code TEXT NOT NULL DEFAULT ''")
         estimate_cols={r[1] for r in db.execute('PRAGMA table_info(estimate_rules)')}
         if not {'source','category'}.issubset(estimate_cols):
             legacy_rules=[dict(r) for r in db.execute('SELECT id,project_id,subject FROM estimate_rules ORDER BY id')]
@@ -603,10 +605,12 @@ def execution_label(ratio):
     return f"{(Decimal(str(ratio))*100).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)}%" if ratio is not None else '—'
 
 
-def flow_change_report(db, project_id, start, end, include_category=False):
+def flow_change_report(db, project_id, start, end, include_category=False, split_codes=False):
     if not start or not end or end < start: raise ValueError('請輸入有效的流用日期範圍')
+    has_codes=include_category and split_codes and bool(db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND budget_code<>'' LIMIT 1",(project_id,)).fetchone())
     if include_category:
-        groups=db.execute("""SELECT b.funding_source_id,b.budget_subject_id,b.budget_attribute_id,fs.name AS source,bs.name AS subject,ba.name AS category FROM budget_items b JOIN funding_sources fs ON fs.id=b.funding_source_id JOIN budget_subjects bs ON bs.id=b.budget_subject_id LEFT JOIN budget_attributes ba ON ba.id=b.budget_attribute_id WHERE b.project_id=? GROUP BY b.funding_source_id,b.budget_subject_id,b.budget_attribute_id ORDER BY fs.name,ba.name,bs.name""",(project_id,)).fetchall()
+        code_select=',b.budget_code' if has_codes else ''
+        groups=db.execute(f"""SELECT b.funding_source_id,b.budget_subject_id,b.budget_attribute_id,fs.name AS source,bs.name AS subject,ba.name AS category{code_select} FROM budget_items b JOIN funding_sources fs ON fs.id=b.funding_source_id JOIN budget_subjects bs ON bs.id=b.budget_subject_id LEFT JOIN budget_attributes ba ON ba.id=b.budget_attribute_id WHERE b.project_id=? GROUP BY b.funding_source_id,b.budget_subject_id,b.budget_attribute_id{code_select} ORDER BY fs.name,ba.name,bs.name""",(project_id,)).fetchall()
     else:
         groups=db.execute("""SELECT b.funding_source_id,b.budget_subject_id,fs.name AS source,bs.name AS subject FROM budget_items b JOIN funding_sources fs ON fs.id=b.funding_source_id JOIN budget_subjects bs ON bs.id=b.budget_subject_id WHERE b.project_id=? GROUP BY b.funding_source_id,b.budget_subject_id ORDER BY fs.name,bs.name""",(project_id,)).fetchall()
     report=[]
@@ -615,6 +619,9 @@ def flow_change_report(db, project_id, start, end, include_category=False):
         category_clause=' AND budget_attribute_id IS ?' if include_category else ''
         transfer_category_clause=' AND x.budget_attribute_id IS ?' if include_category else ''
         query_args=args+(g['budget_attribute_id'],) if include_category else args
+        if has_codes:
+            category_clause+=' AND budget_code=?';transfer_category_clause+=' AND x.budget_code=?'
+            query_args+=(g['budget_code'],)
         base=db.execute("SELECT COALESCE(SUM(initial),0) FROM budget_items WHERE project_id=? AND funding_source_id=? AND budget_subject_id=?"+category_clause,query_args).fetchone()[0]
         def moved(column, cutoff, operator):
             return db.execute(f"SELECT COALESCE(SUM(t.amount),0) FROM transfers t JOIN budget_items x ON x.id=t.{column} WHERE t.project_id=? AND t.status='executed' AND x.funding_source_id=? AND x.budget_subject_id=?"+transfer_category_clause+f" AND t.date{operator}?",query_args+(cutoff,)).fetchone()[0]
@@ -623,7 +630,9 @@ def flow_change_report(db, project_id, start, end, include_category=False):
         if after!=before:
             item={'source':g['source'],'subject':g['subject'],'before':before,'after':after,'change':after-before}
             if include_category:item['category']=g['category'] or '未分類'
+            if has_codes:item['budget_code']=g['budget_code']
             report.append(item)
+    if has_codes:report.sort(key=lambda x:(not bool(x['budget_code']),x['budget_code'],x['source'],x['category'],x['subject']))
     return report
 
 
@@ -993,6 +1002,8 @@ def apply_action(a):
             db.execute("DELETE FROM projects WHERE id=?",(pid,)); return {'ok':True}
         if op=='budget_save':
             v=a['data']; pid=int(v['project_id']); require_project(db,pid)
+            budget_code=str(v.get('budget_code') or '').strip()
+            if len(budget_code)>50: raise ValueError('預算編號最多 50 字')
             if not all(str(v.get(k,'')).strip() for k in ('source','owner','subject','category')): raise ValueError('經費類別、單位、預算科目及經費屬性必填')
             if not str(v.get('initial','')).strip(): raise ValueError('初始預算必填')
             require_project_option(db,pid,'source',v.get('source'),'經費類別'); require_project_option(db,pid,'owner',v.get('owner'),'單位'); require_project_option(db,pid,'subject',v.get('subject'),'預算科目')
@@ -1021,14 +1032,14 @@ def apply_action(a):
                 if oldrow and oldrow['owner']==v.get('owner'): owner_budget=owner_budget-old_initial+initial
                 elif not oldrow or oldrow['owner']!=v.get('owner'): owner_budget+=initial
                 if owner_budget+0.0001<owner_spent: raise ValueError('調整後單位預算低於其已用額度（含待核銷），不能儲存')
-                db.execute("UPDATE budget_items SET source=?,owner=?,subject=?,category=?,initial=? WHERE id=?",(v['source'],v['owner'],v['subject'],v.get('category',''),initial,int(v['id'])))
+                db.execute("UPDATE budget_items SET source=?,owner=?,subject=?,category=?,initial=?,budget_code=? WHERE id=?",(v['source'],v['owner'],v['subject'],v.get('category',''),initial,budget_code,int(v['id'])))
             else:
                 existing=db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['owner'],v['subject'],v['category'])).fetchone()
                 if existing: raise ValueError('此預算明細已存在，請在明細中編輯原項目')
                 owner_spent=fnum(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND owner=? AND voided=0",(pid,v['owner'])).fetchone()[0])
                 owner_budget=sum(x['budget'] for x in totals(db,pid) if x['owner']==v['owner'])+initial
                 if owner_budget+0.0001<owner_spent: raise ValueError('調整後單位預算低於其已用額度（含待核銷），不能儲存')
-                db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,?)",(pid,v['source'],v['owner'],v['subject'],v['category'],initial))
+                db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial,budget_code) VALUES(?,?,?,?,?,?,?)",(pid,v['source'],v['owner'],v['subject'],v['category'],initial,budget_code))
             ensure_project_option(db,pid,'owner',v['owner'])
             ensure_project_option(db,pid,'subject',v['subject'])
             ensure_project_option(db,pid,'category',v.get('category',''))
@@ -1586,7 +1597,9 @@ def apply_action(a):
                 if initial<0:raise ValueError(f'第 {i} 列初始預算不可小於 0')
                 key=(source,owner,subject,category)
                 if key in seen: raise ValueError(f'匯入檔案內有重複項目：{source}/{owner}/{subject}/{category}')
-                seen.add(key); clean.append((pid,source,owner,subject,category,initial))
+                budget_code=str(r.get('budget_code') or '').strip()
+                if len(budget_code)>50: raise ValueError(f'第 {i} 列預算編號最多 50 字')
+                seen.add(key); clean.append((pid,source,owner,subject,category,initial,budget_code))
             if a.get('mode')=='replace':
                 used=db.execute("SELECT (SELECT COUNT(*) FROM expenses WHERE project_id=?)+(SELECT COUNT(*) FROM transfers WHERE project_id=?)",(pid,pid)).fetchone()[0]
                 if used: raise ValueError('本專案已有核銷或流用紀錄，不能取代全部預算。請改用新增資料或逐筆修改。')
@@ -1595,19 +1608,31 @@ def apply_action(a):
                 check_source_caps(db,pid,candidate)
                 db.execute("DELETE FROM budget_items WHERE project_id=?",(pid,))
             else:
-                existing=db.execute("SELECT source,owner,subject,category FROM budget_items WHERE project_id=?",(pid,)).fetchall(); ex={(r['source'],r['owner'],r['subject'],r['category']) for r in existing}
-                dup=[f'{x[1]}/{x[2]}/{x[3]}/{x[4]}' for x in clean if (x[1],x[2],x[3],x[4]) in ex]
-                if dup: raise ValueError('資料庫已存在相同預算明細：'+', '.join(dup[:8])+'。可選擇「取代本專案預算」重新匯入。')
+                existing=db.execute("SELECT id,source,owner,subject,category,initial,budget_code FROM budget_items WHERE project_id=?",(pid,)).fetchall(); ex={(r['source'],r['owner'],r['subject'],r['category']):r for r in existing}
+                for i,x in enumerate(clean):
+                    old=ex.get((x[1],x[2],x[3],x[4]))
+                    if old and round_amount(old['initial'])!=x[5]:
+                        row=rows[i];label=f"{row.get('_file') or (names[0] if names else '匯入檔')} 第 {row.get('_row_number') or i+2} 列"
+                        raise ValueError(f"{label}：{x[1]}/{x[2]}/{x[4]}/{x[3]} 的初始預算不同；系統金額 {round_amount(old['initial']):,} 元、檔案金額 {x[5]:,} 元。請到預算明細表單修改金額。")
                 candidate={r['source']:round_amount(r['total']) for r in db.execute("SELECT source,SUM(initial) total FROM budget_items WHERE project_id=? GROUP BY source",(pid,))}
-                for x in clean:candidate[x[1]]=candidate.get(x[1],0)+x[5]
+                for x in clean:
+                    if (x[1],x[2],x[3],x[4]) not in ex:candidate[x[1]]=candidate.get(x[1],0)+x[5]
                 check_source_caps(db,pid,candidate)
             if any(new_options.values()) and not a.get('confirm_new_options'):
                 raise ValueError('匯入資料含有尚未建立的選項。請先在預覽畫面確認新增選項，再重新匯入。')
             for kind,values in new_options.items():
                 db.executemany("INSERT INTO project_options(project_id,kind,value) VALUES(?,?,?)",[(pid,kind,value) for value in sorted(values)])
-            db.executemany("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,?)",clean)
+            added=updated=unchanged=0
+            for x in clean:
+                old=ex.get((x[1],x[2],x[3],x[4])) if a.get('mode')!='replace' else None
+                if old:
+                    if x[6] and x[6]!=old['budget_code']:
+                        db.execute('UPDATE budget_items SET budget_code=? WHERE id=?',(x[6],old['id']));updated+=1
+                    else:unchanged+=1
+                else:
+                    db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial,budget_code) VALUES(?,?,?,?,?,?,?)",x);added+=1
             db.execute("INSERT INTO import_batches(project_id,filenames,row_count) VALUES(?,?,?)",(pid,json.dumps(names,ensure_ascii=False),len(clean)))
-            return {'ok':True,'count':len(clean),'added_options':sum(len(values) for values in new_options.values())}
+            return {'ok':True,'count':len(clean),'added_count':added,'updated_count':updated,'unchanged_count':unchanged,'added_options':sum(len(values) for values in new_options.values())}
         if op=='import_expenses':
             pid=int(a['project_id']); project=require_project(db,pid); rows=a.get('rows',[])
             if not rows:raise ValueError('沒有可匯入的核銷資料')
@@ -1700,7 +1725,7 @@ def apply_action(a):
     raise ValueError('系統無法辨識這個操作，請重新整理後再試。')
 
 
-BUDGET_IMPORT_HEADERS={'經費類別':'source','單位':'owner','經費屬性':'category','預算科目':'subject','初始預算':'initial'}
+BUDGET_IMPORT_HEADERS={'預算編號':'budget_code','經費類別':'source','單位':'owner','經費屬性':'category','預算科目':'subject','初始預算':'initial'}
 EXPENSE_IMPORT_HEADERS={'批次說明':'batch_description','登錄日期':'submitted_date','憑證日期':'voucher_date','經費類別':'source','單位':'owner','經費屬性':'category','預算科目':'subject','核銷金額':'amount','付款對象':'payee_names','分配金額':'payee_amounts','備註':'note'}
 TRANSFER_IMPORT_HEADERS={'流用日期':'date','經費類別':'source','流出單位':'from_owner','流出經費屬性':'from_category','流出預算科目':'from_subject','流入單位':'to_owner','流入經費屬性':'to_category','流入預算科目':'to_subject','流用金額':'amount','備註':'note'}
 
@@ -1923,6 +1948,11 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
     project=next((x for x in data['projects'] if x['id']==project_id),None)
     if not project:raise ValueError('找不到指定的專案，請重新選擇專案後匯出')
     budgets=[x for x in data['budgets'] if x['project_id']==project_id]
+    has_codes=any(x.get('budget_code') for x in budgets)
+    item_codes={x['id']:x.get('budget_code','') for x in budgets}
+    def sort_group(item):
+        key=item[0]
+        return (not bool(key[3]),key[3],*key[:3]) if has_codes else key
     expenses=[x for x in data['expenses'] if x['project_id']==project_id]
     transfers=[x for x in data['transfers'] if x['project_id']==project_id]
     result=[]
@@ -1937,24 +1967,30 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
     if include_overall:
         grouped={}
         for x in budgets:
-            k=(x['source'],x.get('category','') or '未分類',x['subject']);g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
+            k=(x['source'],x.get('category','') or '未分類',x['subject'])+((x.get('budget_code',''),) if has_codes else ());g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
             for col in ('initial','incoming','outgoing','budget'):g[col]+=round_amount(x.get(col))
             g['reserved']+=round_amount(x.get('reserved_out') or 0)
         for x in expenses:
             if x['voided']:continue
-            k=(x['source'],x.get('category','') or '未分類',x['subject']);g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
+            k=(x['source'],x.get('category','') or '未分類',x['subject'])+((item_codes.get(x.get('budget_item_id'),'') ,) if has_codes else ());g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
             g['pending' if is_pending_expense(x) else 'confirmed']+=round_amount(x['amount'])
         if reconciliation:
-            overall_rows=[[src,category,subject,g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for (src,category,subject),g in sorted(grouped.items())]
+            overall_rows=[[k[0],k[1],k[2],g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for k,g in sorted(grouped.items(),key=sort_group)]
         else:
-            overall_rows=[[src,category,subject,g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],g['budget']-g['confirmed']-g['pending']-g['reserved'],execution_percent(g['confirmed']+g['pending'],g['budget'])] for (src,category,subject),g in sorted(grouped.items())]
+            overall_rows=[[k[0],k[1],k[2],g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],g['budget']-g['confirmed']-g['pending']-g['reserved'],execution_percent(g['confirmed']+g['pending'],g['budget'])] for k,g in sorted(grouped.items(),key=sort_group)]
+        if has_codes:
+            for row,k in zip(overall_rows,sorted(grouped,key=lambda k:sort_group((k,None)))):row.insert(0,k[3])
         sums={k:sum(g[k] for g in grouped.values()) for k in ('initial','incoming','outgoing','budget','confirmed','pending','reserved')}
         if reconciliation:
             overall_rows.append(['專案合計','','',sums['initial'],sums['incoming'],sums['outgoing'],sums['budget'],sums['confirmed'],sums['budget']-sums['confirmed'],execution_percent(sums['confirmed'],round_amount(project['total_budget']))])
-            add('專案經費總表',['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','對帳餘額','執行率（%）'],overall_rows)
+            headers=['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','對帳餘額','執行率（%）']
+            if has_codes:headers.insert(0,'預算編號');overall_rows[-1].insert(0,'')
+            add('專案經費總表',headers,overall_rows)
         else:
             overall_rows.append(['專案合計','','',sums['initial'],sums['incoming'],sums['outgoing'],sums['budget'],sums['confirmed'],sums['pending'],sums['budget']-sums['confirmed']-sums['pending'],sums['budget']-sums['confirmed']-sums['pending']-sums['reserved'],execution_percent(sums['confirmed']+sums['pending'],round_amount(project['total_budget']))])
-            add('專案經費總表',['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）'],overall_rows)
+            headers=['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）']
+            if has_codes:headers.insert(0,'預算編號');overall_rows[-1].insert(0,'')
+            add('專案經費總表',headers,overall_rows)
         report_expenses=sorted((x for x in expenses if not reconciliation or (not x['voided'] and not is_pending_expense(x))),key=expense_sort_key)
         expense_headers=['登錄日期','憑證日期','經費類別','單位','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費類別','單位','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註']
         expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in report_expenses]
@@ -1967,46 +2003,57 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         owner_b=[x for x in budgets if x['owner']==owner]
         owner_group={}
         for x in owner_b:
-            key=(x['source'],x.get('category','') or '未分類',x['subject'])
+            key=(x['source'],x.get('category','') or '未分類',x['subject'])+((x.get('budget_code',''),) if has_codes else ())
             g=owner_group.setdefault(key,{'budget':0,'incoming':0,'outgoing':0,'confirmed':0,'pending':0,'reserved':0})
             for col in ('budget','incoming','outgoing'):g[col]+=round_amount(x.get(col))
             g['reserved']+=round_amount(x.get('reserved_out') or 0)
         for x in expenses:
             if x['voided'] or x['owner']!=owner:continue
-            key=(x['source'],x.get('category','') or '未分類',x['subject'])
+            key=(x['source'],x.get('category','') or '未分類',x['subject'])+((item_codes.get(x.get('budget_item_id'),''),) if has_codes else ())
             g=owner_group.setdefault(key,{'budget':0,'incoming':0,'outgoing':0,'confirmed':0,'pending':0,'reserved':0})
             g['pending' if is_pending_expense(x) else 'confirmed']+=round_amount(x['amount'])
-        owner_control_available={(source,category):sum(g['budget']-g['confirmed']-g['pending']-g['reserved'] for (s,c,_),g in owner_group.items() if (s,c)==(source,category)) for source,category,_ in owner_group}
+        owner_control_available={(key[0],key[1]):sum(g['budget']-g['confirmed']-g['pending']-g['reserved'] for k,g in owner_group.items() if k[:2]==key[:2]) for key in owner_group}
         def owner_subject_available(source,category,g):
             subject_available=g['budget']-g['confirmed']-g['pending']-g['reserved']
             shared=owner_control_available.get((source,category),subject_available)
             return '與同控管組共用，見小計' if subject_available>shared else subject_available
         if reconciliation:
-            owner_rows=[[source,category,subject,g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for (source,category,subject),g in sorted(owner_group.items())]
+            owner_keys=sorted(owner_group,key=lambda k:sort_group((k,None)))
+            owner_rows=[[k[0],k[1],k[2],g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for k in owner_keys for g in (owner_group[k],)]
         else:
-            owner_rows=[[source,category,subject,g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],owner_subject_available(source,category,g),execution_percent(g['confirmed']+g['pending'],g['budget'])] for (source,category,subject),g in sorted(owner_group.items())]
+            owner_keys=sorted(owner_group,key=lambda k:(k[0],k[1],not bool(k[3]),k[3],k[2]) if has_codes else k)
+            owner_rows=[[k[0],k[1],k[2],g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],owner_subject_available(k[0],k[1],g),execution_percent(g['confirmed']+g['pending'],g['budget'])] for k in owner_keys for g in (owner_group[k],)]
             with_subtotals=[];current=None;subtotal={}
             def flush_subtotal(key,values):
                 if key is None:return
                 available=values['budget']-values['confirmed']-values['pending']-values['reserved']
                 with_subtotals.append([f'控管組小計（{owner}／{key[0]}／{key[1]}）','','',values['budget'],values['incoming'],values['outgoing'],values['confirmed'],values['pending'],values['budget']-values['confirmed']-values['pending'],available,''])
-            for row in owner_rows:
+            for index,row in enumerate(owner_rows):
                 key=(row[0],row[1])
                 if current is not None and key!=current:flush_subtotal(current,subtotal);subtotal={}
                 current=key
                 with_subtotals.append(row)
-                record=owner_group[(row[0],row[1],row[2])]
+                record=owner_group[owner_keys[index]]
                 for column in ('budget','incoming','outgoing','confirmed','pending','reserved'):subtotal[column]=subtotal.get(column,0)+record[column]
             flush_subtotal(current,subtotal);owner_rows=with_subtotals
+        if has_codes:
+            data_index=0
+            for row in owner_rows:
+                if not reconciliation and str(row[0]).startswith('控管組小計（'):row.insert(0,'')
+                else:row.insert(0,owner_keys[data_index][3]);data_index+=1
         owner_sums={k:sum(g[k] for g in owner_group.values()) for k in ('budget','incoming','outgoing','confirmed','pending','reserved')}
         owner_cross_reserved=sum(round_amount(t.get('amount') or 0) for t in transfers if t.get('status')=='planned' and t.get('from_owner')==owner and t.get('to_owner')!=owner and t.get('from_budget_item_id') and round_amount(t.get('amount') or 0)>0)
         owner_available=owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending']-owner_cross_reserved
         if reconciliation:
             owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['budget']-owner_sums['confirmed'],execution_percent(owner_sums['confirmed'],owner_sums['budget'])])
-            add(f'{owner[:20]}_經費',['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','對帳餘額','執行率（%）'],owner_rows)
+            headers=['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','對帳餘額','執行率（%）']
+            if has_codes:headers.insert(0,'預算編號');owner_rows[-1].insert(0,'')
+            add(f'{owner[:20]}_經費',headers,owner_rows)
         else:
             owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['pending'],owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending'],owner_available,execution_percent(owner_sums['confirmed']+owner_sums['pending'],owner_sums['budget'])])
-            add(f'{owner[:20]}_經費',['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）'],owner_rows)
+            headers=['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）']
+            if has_codes:headers.insert(0,'預算編號');owner_rows[-1].insert(0,'')
+            add(f'{owner[:20]}_經費',headers,owner_rows)
         owner_e=sorted((x for x in expenses if x['owner']==owner and (not reconciliation or (not x['voided'] and not is_pending_expense(x)))),key=expense_sort_key)
         owner_expense_headers=['登錄日期','憑證日期','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註']
         owner_expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in owner_e]
@@ -2362,7 +2409,18 @@ class Handler(BaseHTTPRequestHandler):
             try:self.send(200,json.dumps(bootstrap(),ensure_ascii=False))
             except Exception as e:self.send(500,json.dumps({'error':display_error(e)},ensure_ascii=False))
         elif path=='/api/template.csv':
-            out=io.StringIO(); w=csv.writer(out); w.writerow(['經費類別','單位','經費屬性','預算科目','初始預算']); w.writerow(['補助款','王小明','業務費','講座鐘點費','10000']); self.send(200,'\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
+            out=io.StringIO(); w=csv.writer(out); w.writerow(BUDGET_IMPORT_HEADERS); w.writerow(['','補助款','王小明','業務費','講座鐘點費','10000']); self.send(200,'\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
+        elif path=='/api/current-budget.csv':
+            from urllib.parse import parse_qs
+            try:
+                pid=int(parse_qs(urlparse(self.path).query).get('project_id',['0'])[0])
+                with connect() as db:
+                    require_project(db,pid)
+                    rows=db.execute('SELECT budget_code,source,owner,category,subject,initial FROM budget_items WHERE project_id=? ORDER BY source,owner,category,subject,id',(pid,)).fetchall()
+                out=io.StringIO();w=csv.writer(out);w.writerow(BUDGET_IMPORT_HEADERS)
+                for row in rows:w.writerow([row['budget_code'],row['source'],row['owner'],row['category'],row['subject'],round_amount(row['initial'])])
+                self.send(200,'\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
+            except Exception as e:self.send(400,json.dumps({'error':display_error(e)},ensure_ascii=False))
         elif path=='/api/expense-template.csv':
             out=io.StringIO(); w=csv.writer(out); w.writerow(['登錄日期','憑證日期','經費類別','單位','經費屬性','預算科目','核銷金額','批次說明','付款對象','分配金額','備註']); w.writerow(['2026/02/28','2026/02/27','補助款','王小明','業務費','講座鐘點費','2000','A活動第一批','講師甲；講師乙','1200；800','A活動鐘點費']); w.writerow(['2026-2-28','20260227','補助款','王小明','人事費','補充保費','42','A活動第一批','','','A活動補充保費']); w.writerow(['','20260303','補助款','王小明','業務費','講座鐘點費','2000','','','','無批次資訊範例']); self.send(200,'\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
         elif path=='/api/transfer-template.csv':
@@ -2487,13 +2545,16 @@ class Handler(BaseHTTPRequestHandler):
             start=q.get('date_from',[''])[0]; end=q.get('date_to',[start])[0]
             try:
                 start=parse_date(start,'起始流用日期');end=parse_date(end,'結束流用日期')
-                with connect() as db: changes=flow_change_report(db,pid,start,end,include_category=True)
+                with connect() as db: changes=flow_change_report(db,pid,start,end,include_category=True,split_codes=True)
+                has_codes=any(x.get('budget_code') for x in data['budgets'] if x['project_id']==pid)
                 headers=['經費類別','經費屬性','預算科目','變更前預算','變更後預算','增減']
-                def report_rows(items):return [[x['source'],x['category'],x['subject'],x['before'],x['after'],x['change']] for x in items]
-                sheets=[('總表',headers,report_rows(changes)+[['合計','','',sum(x['before'] for x in changes),sum(x['after'] for x in changes),sum(x['change'] for x in changes)]])]
+                if has_codes:headers.insert(0,'預算編號')
+                def report_rows(items):return [([x.get('budget_code','')] if has_codes else [])+[x['source'],x['category'],x['subject'],x['before'],x['after'],x['change']] for x in items]
+                def total_row(items):return ([''] if has_codes else [])+['合計','','',sum(x['before'] for x in items),sum(x['after'] for x in items),sum(x['change'] for x in items)]
+                sheets=[('總表',headers,report_rows(changes)+[total_row(changes)])]
                 for source in sorted({x['source'] for x in changes}):
                     items=[x for x in changes if x['source']==source]
-                    sheets.append((source,headers,report_rows(items)+[['合計','','',sum(x['before'] for x in items),sum(x['after'] for x in items),sum(x['change'] for x in items)]]))
+                    sheets.append((source,headers,report_rows(items)+[total_row(items)]))
                 history=[x for x in data['transfers'] if x['project_id']==pid and x.get('status')=='executed' and start<=x.get('date','')<=end]
                 sheets.append(('流用紀錄',*transfer_record_sheet(history)))
                 self.send(200,make_xlsx_sheets(sheets),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -2556,6 +2617,8 @@ class Handler(BaseHTTPRequestHandler):
                         for i,row in zip(file_rows.row_numbers,normalized):
                             if is_blank_import_row(row):continue
                             row['_file']=f['name'];row['_row_number']=i
+                            row['budget_code']=str(row.get('budget_code') or '').strip()
+                            if len(row['budget_code'])>50:errors.append(f"{f['name']} 第 {i} 列：預算編號最多 50 字")
                             missing=[label for key,label in [('source','經費類別'),('owner','單位'),('category','經費屬性'),('subject','預算科目'),('initial','初始預算')] if not str(row.get(key) or '').strip()]
                             if missing:errors.append(f"{f['name']} 第 {i} 列：必填欄位空白（{'、'.join(missing)}）")
                             elif not re.fullmatch(r'\s*[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?\s*',str(row.get('initial',''))):errors.append(f"{f['name']} 第 {i} 列：初始預算必須是數字")
@@ -2567,6 +2630,7 @@ class Handler(BaseHTTPRequestHandler):
                             parsed.append(row)
                     except Exception as e: errors.append(f"{f['name']}：{e}")
                 new_options={'source':[],'owner':[],'subject':[],'category':[]}
+                counts={'added_count':0,'updated_count':0,'unchanged_count':0}
                 pid=int(payload.get('project_id') or 0)
                 if pid:
                     with connect() as db:
@@ -2576,7 +2640,16 @@ class Handler(BaseHTTPRequestHandler):
                             new_options[kind]=sorted({str(r.get(column) or '').strip() for r in parsed if str(r.get(column) or '').strip() and str(r.get(column) or '').strip() not in known[kind]})
                         known_sources=known['source']
                         new_options['source']=sorted({str(r.get('source') or '').strip() for r in parsed if str(r.get('source') or '').strip() and str(r.get('source') or '').strip() not in known_sources})
-                self.send(200,json.dumps({'rows':parsed,'filenames':names,'errors':errors,'new_options':new_options},ensure_ascii=False)); return
+                        existing={(r['source'],r['owner'],r['subject'],r['category']):r for r in db.execute('SELECT source,owner,subject,category,initial,budget_code FROM budget_items WHERE project_id=?',(pid,))}
+                        for row in parsed:
+                            if not all(str(row.get(k) or '').strip() for k in ('source','owner','subject','category')) or not isinstance(row.get('initial'),int):continue
+                            old=existing.get((row['source'],row['owner'],row['subject'],row['category'])) if payload.get('mode')!='replace' else None
+                            if old and round_amount(old['initial'])!=row['initial']:
+                                errors.append(f"{row['_file']} 第 {row['_row_number']} 列：{row['source']}/{row['owner']}/{row['category']}/{row['subject']} 的初始預算不同；系統金額 {round_amount(old['initial']):,} 元、檔案金額 {row['initial']:,} 元。請到預算明細表單修改金額。")
+                            elif old:
+                                counts['updated_count' if row['budget_code'] and row['budget_code']!=old['budget_code'] else 'unchanged_count']+=1
+                            else:counts['added_count']+=1
+                self.send(200,json.dumps({'rows':parsed,'filenames':names,'errors':errors,'new_options':new_options,**counts},ensure_ascii=False)); return
             elif self.path=='/api/preview-expenses':
                 payload=json.loads(raw.decode('utf-8')); mapped=EXPENSE_IMPORT_HEADERS
                 pid=int(payload.get('project_id',0))
