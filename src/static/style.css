@@ -25,7 +25,7 @@
   --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:16px; --fs-xl:20px; --fs-2xl:25px;
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px;
   --z-sticky:5; --z-toolbar:12; --z-floating-head:11; --z-topbar:15; --z-dropdown:30; --z-modal:20; --z-modal-nested:32; --z-toast:40; --z-choice:120; --z-choice-fixed:1000;
-  --z-wizard:1300; --z-expense-confirm:1330; --z-email:1500; --z-email-preview:1510; --z-email-message:1520; --z-system-guard:100000; --z-table-head:4; --z-table-lock:8; --z-action:2; --z-action-cell:3; --z-base:1; --z-sticky-nav:4; --z-sort:6; --z-backdrop-top:7;
+  --z-wizard:1300; --z-expense-confirm:1330; --z-email:1500; --z-email-preview:1510; --z-email-message:1520; --z-choice-dialog:1600; --z-system-guard:100000; --z-table-head:4; --z-table-lock:8; --z-action:2; --z-action-cell:3; --z-base:1; --z-sticky-nav:4; --z-sort:6; --z-backdrop-top:7;
 }
 :root[data-theme="light"] {
   color-scheme:light;
@@ -1382,6 +1382,7 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 @keyframes system-guard-spin{to{transform:rotate(360deg)}}
 
 .expense-budget-confirm-back{z-index:var(--z-expense-confirm)}
+.choice-dialog-back{z-index:var(--z-choice-dialog)}
 .expense-budget-confirm{width:min(520px,100%);max-height:calc(90vh - 24px)}
 .expense-budget-confirm p{line-height:1.75;margin:10px 0;color:var(--ink)}
 .expense-budget-confirm-items{max-height:min(28vh,240px);overflow:auto;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--table-surface)}
