@@ -45,7 +45,7 @@ EMAIL_JOBS_LOCK = threading.Lock()
 AUTO_BACKUP_ERROR = ''
 AUTO_BACKUP_FAILED_MESSAGE = '自動備份失敗，這次操作未執行。請確認硬碟空間後再試。'
 AUTO_BACKUP_LOCK = threading.Lock()
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 STARTUP_ERROR = None
 AUTO_BACKUP_NAME = re.compile(r'^經費管理_(\d{8})-(\d{6})_(每日|升級前_v\d+至v\d+|操作前_(?:還原前|刪除專案|(?:匯入預算|匯入核銷|匯入流用|刪除預算|刪除核銷|刪除批次|刪除流用|刪除保費規則|刪除選項|刪除收件人|刪除寄送紀錄)\d+筆))(?:-([2-9]|[1-9]\d+))?\.db$')
 
@@ -506,7 +506,38 @@ def migrate_0_to_1(db):
         db.execute("ALTER TABLE transfers_rebuild RENAME TO transfers")
 
 
-MIGRATIONS = {1: migrate_0_to_1}
+def migrate_1_to_2(db):
+    project_rows=list(db.execute('SELECT id,code FROM projects ORDER BY id'))
+    normalized={row['id']:fold_halfwidth(row['code']).strip() for row in project_rows}
+    grouped={}
+    for row in project_rows:
+        grouped.setdefault(normalized[row['id']].casefold(),[]).append(row)
+    skipped=[row for row in project_rows
+             if len(grouped[normalized[row['id']].casefold()])>1
+             and any(normalized[item['id']]!=item['code'] for item in grouped[normalized[row['id']].casefold()])]
+    skipped_ids={row['id'] for row in skipped}
+    for row in project_rows:
+        if row['id'] not in skipped_ids:
+            db.execute('UPDATE projects SET code=? WHERE id=?',(normalized[row['id']],row['id']))
+    db.execute("INSERT INTO app_settings(key,value) VALUES('schema_v2_skipped_project_codes',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (json.dumps([row['code'] for row in skipped],ensure_ascii=False),))
+    smtp=db.execute('SELECT username,sender_email FROM email_smtp_settings WHERE id=1').fetchone()
+    old_identity=(smtp['username'] or smtp['sender_email']) if smtp else ''
+    for table,columns in (
+        ('budget_items',('budget_code',)),('projects',('phone','email')),
+        ('email_recipients',('email',)),
+        ('email_smtp_settings',('sender_email','username','host'))):
+        for row in db.execute(f"SELECT id,{','.join(columns)} FROM {table}").fetchall():
+            values=tuple(fold_halfwidth(row[column]).strip() for column in columns)
+            db.execute(f"UPDATE {table} SET {','.join(column+'=?' for column in columns)} WHERE id=?",(*values,row['id']))
+    if smtp:
+        new_identity=fold_halfwidth(smtp['username']).strip() or fold_halfwidth(smtp['sender_email']).strip()
+        if old_identity!=new_identity:
+            db.execute("INSERT INTO app_settings(key,value) VALUES('schema_v2_smtp_credential_alias',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (json.dumps({'current':new_identity,'previous':old_identity},ensure_ascii=False),))
+
+
+MIGRATIONS = {1: migrate_0_to_1, 2: migrate_1_to_2}
 
 
 def ensure_schema(db):
@@ -647,7 +678,7 @@ def fnum(x):
 
 MAX_SAFE_MONEY=2**53-1
 def input_amount(value,label):
-    raw=str(value if value is not None else '').strip()
+    raw=fold_halfwidth(value if value is not None else '').strip()
     if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?',raw):
         raise ValueError(f'{label}格式不正確，請輸入數字，例如 2000 或 2,000')
     decimal_value=Decimal(raw.replace(',',''))
@@ -698,10 +729,14 @@ def expense_duplicate_key(submitted,voucher,source,owner,category,subject,amount
 OPTION_FIELDS=('source','owner','subject','category','from_owner','from_subject','from_category','to_owner','to_subject','to_category')
 
 
+def fold_halfwidth(value):
+    return ''.join(chr(ord(char)-0xFEE0) if '\uff01'<=char<='\uff5e' else ' ' if char in ('\u00a0','\u3000') else char for char in str(value if value is not None else ''))
+
+
 def clean_option_name(value):
     # Only fold fullwidth ASCII and the ideographic space; NFKC would also
     # change circled numbers and measurement symbols in legitimate names.
-    folded=''.join(chr(ord(char)-0xFEE0) if '\uff01'<=char<='\uff5e' else ' ' if char in ('\u00a0','\u3000') else char for char in str(value or ''))
+    folded=fold_halfwidth(value)
     return ''.join(char for char in folded if unicodedata.category(char)!='Cf').strip()
 
 
@@ -775,7 +810,7 @@ def check_source_caps(db, project_id, totals_by_source):
 
 
 def parse_date(value, field):
-    raw=str(value if value is not None else '').strip()
+    raw=fold_halfwidth(value if value is not None else '').strip()
     if not raw:return ''
     try:
         if re.fullmatch(r'\d{8}',raw):
@@ -918,18 +953,32 @@ def smtp_keyring_account(username):
     return _smtp_account_for_install(row['value'],username)
 
 
+def smtp_credential_accounts(username):
+    with connect() as db:
+        install=db.execute("SELECT value FROM app_settings WHERE key='smtp_install_id'").fetchone()
+        alias=db.execute("SELECT value FROM app_settings WHERE key='schema_v2_smtp_credential_alias'").fetchone()
+    if not install:raise ValueError('寄件設定資料無法讀取，請重新儲存寄件設定後再試')
+    accounts=[_smtp_account_for_install(install['value'],username)]
+    if alias:
+        saved=json.loads(alias['value'])
+        if saved.get('current')==username:
+            accounts.append(_smtp_account_for_install(install['value'],saved['previous']))
+    return accounts
+
+
 def smtp_credential_saved(username):
     if not username:return False
     try:
         import keyring
-        return bool(keyring.get_password('project-finance-smtp',smtp_keyring_account(username)))
+        return any(keyring.get_password('project-finance-smtp',account) for account in smtp_credential_accounts(username))
     except Exception:return False
 
 
 def smtp_password(username):
     try:import keyring
     except ImportError:raise ValueError('寄件功能需要安全憑證元件。請重新啟動系統並完成選用元件安裝。若仍無法使用，請聯絡維護人員。')
-    value=keyring.get_password('project-finance-smtp',smtp_keyring_account(username))
+    value=next((password for account in smtp_credential_accounts(username)
+                if (password:=keyring.get_password('project-finance-smtp',account))),None)
     if not value:raise ValueError('尚未設定寄件密碼或應用程式專用密碼。請在「寄件設定」輸入密碼並儲存。')
     return value
 
@@ -1124,7 +1173,7 @@ def apply_action(a):
                 raise ValueError('這筆資料已不存在或不屬於目前專案，請重新整理後確認')
         if op=='email_recipient_save':
             v=a.get('data',{});pid=int(v.get('project_id') or 0);project=require_project(db,pid)
-            role=str(v.get('role') or '');name=str(v.get('name') or '').strip();address=str(v.get('email') or '').strip()
+            role=str(v.get('role') or '');name=str(v.get('name') or '').strip();address=fold_halfwidth(v.get('email')).strip()
             if role not in ('unit','manager'):raise ValueError('請選擇收件人類型')
             if not name:raise ValueError('請輸入收件人姓名或稱呼')
             if not valid_email(address):raise ValueError('請輸入有效的 Email 地址')
@@ -1155,7 +1204,7 @@ def apply_action(a):
             db.execute('DELETE FROM email_send_batches WHERE project_id=? AND NOT EXISTS(SELECT 1 FROM email_delivery_logs WHERE batch_id=email_send_batches.id)',(pid,))
             return {'ok':True,'count':removed}
         if op=='email_smtp_save':
-            v=a.get('data',{});host=str(v.get('host') or '').strip();sender=str(v.get('sender_email') or '').strip();username=str(v.get('username') or '').strip();port=int(v.get('port') or 0);security=str(v.get('security') or '')
+            v=a.get('data',{});host=fold_halfwidth(v.get('host')).strip();sender=fold_halfwidth(v.get('sender_email')).strip();username=fold_halfwidth(v.get('username')).strip();port=int(v.get('port') or 0);security=str(v.get('security') or '')
             if not host:raise ValueError('請輸入郵件伺服器名稱')
             if not 1<=port<=65535:raise ValueError('連接埠需介於 1 到 65535')
             if security not in ('starttls','ssl','none'):raise ValueError('請選擇連線安全方式')
@@ -1174,16 +1223,18 @@ def apply_action(a):
                     import keyring
                     for old_user in {old_identity,identity}:
                         if old_user:
-                            for account in {smtp_keyring_account(old_user),_legacy_smtp_keyring_account(old_user)}:
+                            for account in {*smtp_credential_accounts(old_user),_legacy_smtp_keyring_account(old_user)}:
                                 try:keyring.delete_password('project-finance-smtp',account)
                                 except Exception:pass
                 except Exception:pass
+            if password or clear_password or identity!=old_identity:
+                db.execute("DELETE FROM app_settings WHERE key='schema_v2_smtp_credential_alias'")
             db.execute("INSERT INTO email_smtp_settings(id,host,port,security,username,sender_email,sender_name,updated_at) VALUES(1,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET host=excluded.host,port=excluded.port,security=excluded.security,username=excluded.username,sender_email=excluded.sender_email,sender_name=excluded.sender_name,updated_at=CURRENT_TIMESTAMP",(host,port,security,username,sender,str(v.get('sender_name') or '').strip()))
             return {'ok':True,'credential_saved':smtp_credential_saved(identity)}
         if op=='project_save':
             v=a.get('data',{}); name=(v.get('name') or '').strip()
             if not name: raise ValueError('請輸入專案名稱')
-            code=str(v.get('code','')).strip(); pid=int(v['id']) if v.get('id') else None
+            code=fold_halfwidth(v.get('code','')).strip(); pid=int(v['id']) if v.get('id') else None
             if not code:raise ValueError('專案編號必填')
             start=parse_date(v.get('start_date'),'執行起日'); end=parse_date(v.get('end_date'),'執行迄日')
             if not start or not end:raise ValueError('執行起日與執行迄日皆必填')
@@ -1191,7 +1242,7 @@ def apply_action(a):
             if not str(v.get('total_budget','')).strip():raise ValueError('請輸入專案經費總額')
             for existing in db.execute("SELECT id,code FROM projects"):
                 if existing['id']==pid:continue
-                if str(existing['code'] or '').strip().casefold()==code.casefold():raise ValueError('此專案編號已建立，請確認是否選擇既有專案')
+                if fold_halfwidth(existing['code']).strip().casefold()==code.casefold():raise ValueError('此專案編號已建立，請確認是否選擇既有專案')
             total_budget=input_amount(v.get('total_budget'),'專案經費總額')
             if total_budget<0:raise ValueError('專案經費總額不可小於 0')
             if pid:
@@ -1206,7 +1257,7 @@ def apply_action(a):
                 allocated=round_amount(db.execute("SELECT COALESCE(SUM(initial),0) FROM budget_items WHERE project_id=?",(pid,)).fetchone()[0])
                 if allocated>total_budget:raise ValueError(f'目前預算明細已編列 {allocated:,} 元，專案總額不可低於已編列金額')
             year=start[:4]
-            vals=(name,year,code,v.get('unit',''),start,end,v.get('contact',''),v.get('phone',''),v.get('email',''),total_budget)
+            vals=(name,year,code,v.get('unit',''),start,end,v.get('contact',''),fold_halfwidth(v.get('phone')).strip(),fold_halfwidth(v.get('email')).strip(),total_budget)
             if pid: db.execute("UPDATE projects SET name=?,year=?,code=?,unit=?,start_date=?,end_date=?,contact=?,phone=?,email=?,total_budget=? WHERE id=?",vals+(pid,))
             else:
                 cur=db.execute("INSERT INTO projects(name,year,code,unit,start_date,end_date,contact,phone,email,total_budget) VALUES(?,?,?,?,?,?,?,?,?,?)",vals);new_pid=cur.lastrowid
@@ -1225,7 +1276,7 @@ def apply_action(a):
             db.execute("DELETE FROM projects WHERE id=?",(pid,)); return {'ok':True}
         if op=='budget_save':
             v=a['data']; pid=int(v['project_id']); require_project(db,pid)
-            budget_code=str(v.get('budget_code') or '').strip()
+            budget_code=fold_halfwidth(v.get('budget_code')).strip()
             if len(budget_code)>50: raise ValueError('預算編號最多 50 字')
             if not all(str(v.get(k,'')).strip() for k in ('source','owner','subject','category')): raise ValueError('經費類別、單位、預算科目及經費屬性必填')
             if not str(v.get('initial','')).strip(): raise ValueError('初始預算必填')
@@ -1820,7 +1871,7 @@ def apply_action(a):
                 if initial<0:raise ValueError(f'第 {i} 列初始預算不可小於 0')
                 key=(source,owner,subject,category)
                 if key in seen: raise ValueError(f'匯入檔案內有重複項目：{source}/{owner}/{subject}/{category}')
-                budget_code=str(r.get('budget_code') or '').strip()
+                budget_code=fold_halfwidth(r.get('budget_code')).strip()
                 if len(budget_code)>50: raise ValueError(f'第 {i} 列預算編號最多 50 字')
                 seen.add(key); clean.append((pid,source,owner,subject,category,initial,budget_code))
             if a.get('mode')=='replace':
@@ -2884,11 +2935,11 @@ class Handler(BaseHTTPRequestHandler):
                         for i,row in zip(file_rows.row_numbers,normalized):
                             if is_blank_import_row(row):continue
                             row['_file']=f['name'];row['_row_number']=i
-                            row['budget_code']=str(row.get('budget_code') or '').strip()
+                            row['budget_code']=fold_halfwidth(row.get('budget_code')).strip()
                             if len(row['budget_code'])>50:errors.append(f"{f['name']} 第 {i} 列：預算編號最多 50 字")
                             missing=[label for key,label in [('source','經費類別'),('owner','單位'),('category','經費屬性'),('subject','預算科目'),('initial','初始預算')] if not str(row.get(key) or '').strip()]
                             if missing:errors.append(f"{f['name']} 第 {i} 列：必填欄位空白（{'、'.join(missing)}）")
-                            elif not re.fullmatch(r'\s*[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?\s*',str(row.get('initial',''))):errors.append(f"{f['name']} 第 {i} 列：初始預算必須是數字")
+                            elif not re.fullmatch(r'\s*[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?\s*',fold_halfwidth(row.get('initial',''))):errors.append(f"{f['name']} 第 {i} 列：初始預算必須是數字")
                             else:
                                 try:
                                     row['initial']=input_amount(row['initial'],'初始預算')
