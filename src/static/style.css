@@ -542,6 +542,7 @@ select:focus,input:focus,textarea:focus {
   text-align:center;
   color:var(--muted)
 }
+.empty-next-actions{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:12px}
 
 .grid2 {
   display:grid;
@@ -1244,6 +1245,9 @@ body.has-background{background-color:var(--canvas);background-image:linear-gradi
 .choice-empty{padding:10px;color:var(--muted)}
 .choice-empty[hidden],.choice-dependency[hidden]{display:none}
 .choice-dependency{flex-basis:100%;margin-top:5px;color:var(--muted);font-size:var(--fs-xs);line-height:1.35}
+.choice-create-hint{flex-basis:100%;margin-top:5px;color:var(--muted);font-size:var(--fs-xs);line-height:1.35}
+.choice-create-hint[hidden]{display:none}
+.inline-link{border:0;background:none;padding:0;color:var(--green);font:inherit;text-decoration:underline;cursor:pointer}
 .checkbox-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--paper)}
 .checkbox-list label{display:flex;align-items:center;gap:8px;padding:8px;background:var(--canvas);border-radius:6px}
 .checkbox-list input{width:auto}
