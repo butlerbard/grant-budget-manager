@@ -2,10 +2,17 @@
 cd /d "%~dp0"
 title 經費管理系統
 
+if exist "runtime\python.exe" goto portable
+
 python --version >nul 2>&1
 if errorlevel 1 goto no_python
 
 python src\start_budget.py
+if errorlevel 1 echo 啟動程序結束，錯誤代碼：%errorlevel%
+goto finish
+
+:portable
+"runtime\python.exe" src\app.py
 if errorlevel 1 echo 啟動程序結束，錯誤代碼：%errorlevel%
 goto finish
 

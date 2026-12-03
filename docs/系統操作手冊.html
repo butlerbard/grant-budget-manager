@@ -78,12 +78,14 @@
 <h2><span class="no">2</span>開始使用</h2>
 <p>啟動系統、認識畫面，並完成第一次的設定。</p>
 <h3>啟動與停止系統</h3>
+<p>先下載免安裝版壓縮檔、解壓縮，進入「經費管理系統」資料夾；不需先安裝 Python。若 Windows 擋下，先在壓縮檔按右鍵選「內容」，勾選「解除封鎖」，再解壓縮。</p>
 <ol class="steps">
-<li><b>在 Windows 檔案總管中，雙擊「啟動經費管理.bat」</b><p>第一次啟動需要稍候，系統會建立執行環境。</p></li>
+<li><b>在 Windows 檔案總管中，雙擊「啟動經費管理.bat」</b></li>
 <li><b>瀏覽器會自動開啟系統頁面</b></li>
 <li><b>要停止系統時，關閉啟動程式的黑色命令視窗</b><p>只關閉瀏覽器分頁不會停止系統。</p></li>
 </ol>
 <p>所有資料都存在這台電腦裡，不會上傳到網路。</p>
+<p>更新時下載新版免安裝版壓縮檔，解壓縮覆蓋舊的「經費管理系統」資料夾。壓縮檔不含 <code>data/</code>，資料會保留；啟動後會依版本自動備份並升級。更新前仍建議先下載資料庫備份。若使用原始碼版，需先安裝 Python 3.8 或更新版本；第一次啟動會建立 <code>.venv</code>。</p>
 
 <h3>認識畫面</h3>
 <div class="tbl"><table>
@@ -106,7 +108,7 @@
 <details>
 <summary>什麼時候需要安裝選用套件？</summary>
 <div>
-<p>一般操作不需要。以下功能需要選用套件：匯出 PDF、Email 附上 PDF、寄送 Email。如果啟動時略過了安裝，或功能無法使用，可以這樣補裝：</p>
+<p>免安裝版已內建 PDF 與 Email 元件，不需另外安裝。原始碼版的匯出 PDF、Email 附上 PDF、寄送 Email 需要選用套件；如果啟動時略過了安裝，或功能無法使用，可以這樣補裝：</p>
 <ol>
 <li>先關閉系統。如果系統資料夾裡沒有 <code>.venv</code> 資料夾，先啟動系統一次再關閉。</li>
 <li>雙擊系統資料夾中的 <code>Install-optional-packages.bat</code>。</li>
@@ -622,7 +624,7 @@
 <h3>搬到另一台電腦</h3>
 <ol class="steps">
 <li><b>在舊電腦按 <span class="ui">下載資料庫備份</span></b></li>
-<li><b>把整個系統資料夾複製到新電腦，雙擊「啟動經費管理.bat」</b><p>新電腦需要先安裝 Python。</p></li>
+<li><b>把整個免安裝版系統資料夾複製到新電腦，雙擊「啟動經費管理.bat」</b><p>若複製的是原始碼版，新電腦需先安裝 Python。</p></li>
 <li><b>在新電腦按 <span class="ui">從檔案還原…</span>，選擇剛才的備份檔</b></li>
 <li><b>重新輸入寄件密碼</b><p>到 <span class="ui">Email報表</span> → <span class="ui">寄件設定</span> 輸入，因為密碼不會跟著備份移動。</p></li>
 </ol>
@@ -713,8 +715,8 @@
 <dt>解法</dt><dd>按「檢視相關資料」查看原因。核銷和已流用紀錄是帳務資料，不能一起刪除。只是想改名稱時，請用 <span class="ui">編輯</span>。</dd>
 </dl></div></details>
 <details class="faq"><summary>PDF 匯出沒有出現預覽？</summary><div><dl>
-<dt>原因</dt><dd>瀏覽器擋住了彈出視窗，或還沒安裝 PDF 選用套件。</dd>
-<dt>解法</dt><dd>允許這個網站開啟彈出視窗。如果還沒安裝套件，依「開始使用」中的說明安裝。</dd>
+<dt>原因</dt><dd>瀏覽器擋住了彈出視窗；原始碼版也可能還沒安裝 PDF 選用套件。</dd>
+<dt>解法</dt><dd>允許這個網站開啟彈出視窗。原始碼版若還沒安裝套件，依「開始使用」中的說明安裝。</dd>
 </dl></div></details>
 <details class="faq"><summary>Email 看過預覽，收件人卻沒收到？</summary><div><dl>
 <dt>原因</dt><dd>預覽不會寄出郵件。</dd>
