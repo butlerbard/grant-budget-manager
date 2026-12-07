@@ -636,6 +636,25 @@ select:focus,input:focus,textarea:focus {
   font-size:18px
 }
 
+.transfer-budget-head-button {
+  margin-left:auto;
+  border:1px solid var(--accent);
+  border-radius:7px;
+  background:var(--accent);
+  color:var(--primary-ink);
+  font-weight:700;
+  padding:8px 12px;
+  cursor:pointer
+}
+
+.transfer-budget-head-button:hover { filter:brightness(1.08) }
+
+.transfer-limit-warning {
+  background:color-mix(in srgb, var(--red) 13%, var(--paper));
+  border-color:var(--red);
+  color:var(--red)
+}
+
 .modal-close {
   border:0;
   background:transparent;

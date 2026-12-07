@@ -44,6 +44,75 @@ def cross_unit_reservations(db,pid):
     return owner,combo
 
 
+def expense_dates_incomplete(row):
+    """An unvoided expense needs provisional funding until both dates exist."""
+    return not row.get('voided') and (not row.get('batch_id') or not row.get('submitted_date') or not row.get('voucher_date'))
+
+
+def transfer_supports_undated(row):
+    return (row.get('status')=='planned' and round_amount(row.get('amount') or 0)>0
+            and row.get('from_budget_item_id') is not None and bool(str(row.get('to_owner') or '').strip())
+            and bool(str(row.get('to_category') or '').strip()) and bool(str(row.get('to_subject') or '').strip())
+            and row.get('to_owner')!=row.get('from_owner'))
+
+
+def eligible_planned_inbound(db,pid):
+    """owner/combo: cross-unit planned inbound that may fund undated expenses.
+    subject: every reserved planned inbound (same unit included), for the planning display only."""
+    owner={};combo={};subject={}
+    for row in db.execute("""SELECT source,from_owner,to_owner,to_category,to_subject,amount
+        FROM transfers WHERE project_id=? AND status='planned' AND amount>0
+        AND from_budget_item_id IS NOT NULL AND TRIM(COALESCE(to_owner,''))<>''
+        AND TRIM(COALESCE(to_category,''))<>'' AND TRIM(COALESCE(to_subject,''))<>''""",(pid,)):
+        amount=round_amount(row['amount'])
+        item_key=(row['source'],row['to_owner'],row['to_category'],row['to_subject'])
+        subject[item_key]=subject.get(item_key,0)+amount
+        if row['to_owner']==row['from_owner']:continue
+        key=(row['to_owner'],row['source'],row['to_category'])
+        owner[row['to_owner']]=owner.get(row['to_owner'],0)+amount
+        combo[key]=combo.get(key,0)+amount
+    return owner,combo,subject
+
+
+def undated_expense_amounts(db,pid):
+    owner={};combo={}
+    for row in db.execute("""SELECT e.owner,e.source,e.category,SUM(e.amount) amount
+        FROM expenses e LEFT JOIN reimbursement_batches b ON b.id=e.batch_id
+        WHERE e.project_id=? AND e.voided=0 AND
+          (e.batch_id IS NULL OR b.id IS NULL OR COALESCE(b.submitted_date,'')=''
+           OR COALESCE(e.voucher_date,'')='')
+        GROUP BY e.owner,e.source,e.category""",(pid,)):
+        amount=round_amount(row['amount']);key=(row['owner'],row['source'],row['category'])
+        owner[row['owner']]=owner.get(row['owner'],0)+amount
+        combo[key]=combo.get(key,0)+amount
+    return owner,combo
+
+
+def cap_state(db,pid):
+    items=totals(db,pid);owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
+    inbound_owner,inbound_combo,inbound_subject=eligible_planned_inbound(db,pid)
+    undated_owner,undated_combo=undated_expense_amounts(db,pid)
+    base={}
+    for item in items:
+        value=item['budget']-item['spent']
+        for key in (('project',),('source',item['source']),('owner',item['owner']),
+                    ('combo',item['owner'],item['source'],item['category'])):
+            base[key]=base.get(key,0)+value
+    for name,amount in owner_reserved.items():
+        key=('owner',name)
+        if key in base:base[key]-=amount
+    for group,amount in combo_reserved.items():
+        key=('combo',*group)
+        if key in base:base[key]-=amount
+    balances=base.copy()
+    for key in list(balances):
+        if key[0]=='owner':balances[key]+=min(inbound_owner.get(key[1],0),undated_owner.get(key[1],0))
+        elif key[0]=='combo':balances[key]+=min(inbound_combo.get(key[1:],0),undated_combo.get(key[1:],0))
+    return {'base':base,'balances':balances,'inbound_owner':inbound_owner,'inbound_combo':inbound_combo,
+            'inbound_subject':inbound_subject,'undated_owner':undated_owner,'undated_combo':undated_combo,
+            'owner_reserved':owner_reserved,'combo_reserved':combo_reserved}
+
+
 def planned_reservation_message(db,pid,combo,book_balance,reserved,action='核銷'):
     owner,source,category=combo
     items=[item for item in totals(db,pid) if (item['owner'],item['source'],item['category'])==combo]
@@ -61,26 +130,44 @@ def planned_reservation_message(db,pid,combo,book_balance,reserved,action='核�
 
 
 class ExpenseCapRoom:
-    def __init__(self,project,source,owner,combo,combo_reserved):
+    def __init__(self,project,source,owner,combo,combo_reserved,inbound_owner,inbound_combo,undated_owner,undated_combo):
         self.project=project
         self.source=source
         self.owner=owner
         self.combo=combo
         self.combo_reserved=combo_reserved
+        self.inbound_owner=inbound_owner
+        self.inbound_combo=inbound_combo
+        self.undated_owner=undated_owner
+        self.undated_combo=undated_combo
 
-    def release(self,owner,source,category,amount):
+    def release(self,owner,source,category,amount,dates_incomplete=False):
         self.project+=amount
         self.source[source]=self.source.get(source,0)+amount
         self.owner[owner]=self.owner.get(owner,0)+amount
         combo=(owner,source,category)
         self.combo[combo]=self.combo.get(combo,0)+amount
+        if dates_incomplete:
+            self.undated_owner[owner]=self.undated_owner.get(owner,0)-amount
+            self.undated_combo[combo]=self.undated_combo.get(combo,0)-amount
 
-    def take(self,owner,source,category,amount):
+    def take(self,owner,source,category,amount,dates_incomplete=False):
         self.project-=amount
         self.source[source]=self.source.get(source,0)-amount
         self.owner[owner]=self.owner.get(owner,0)-amount
         combo=(owner,source,category)
         self.combo[combo]=self.combo.get(combo,0)-amount
+        if dates_incomplete:
+            self.undated_owner[owner]=self.undated_owner.get(owner,0)+amount
+            self.undated_combo[combo]=self.undated_combo.get(combo,0)+amount
+
+    def owner_after(self,owner,amount,dates_incomplete):
+        undated=self.undated_owner.get(owner,0)+(amount if dates_incomplete else 0)
+        return self.owner.get(owner,0)-amount+min(self.inbound_owner.get(owner,0),undated)
+
+    def combo_after(self,combo,amount,dates_incomplete):
+        undated=self.undated_combo.get(combo,0)+(amount if dates_incomplete else 0)
+        return self.combo.get(combo,0)-amount+min(self.inbound_combo.get(combo,0),undated)
 
 
 def expense_cap_room(db,pid):
@@ -103,15 +190,18 @@ def expense_cap_room(db,pid):
         owner[row['owner']]=owner.get(row['owner'],0)-amount
         key=(row['owner'],row['source'],row['category'])
         combo[key]=combo.get(key,0)-amount
-    return ExpenseCapRoom(project_limit-spent,source,owner,combo,combo_reserved)
+    inbound_owner,inbound_combo,_=eligible_planned_inbound(db,pid)
+    undated_owner,undated_combo=undated_expense_amounts(db,pid)
+    return ExpenseCapRoom(project_limit-spent,source,owner,combo,combo_reserved,
+                          inbound_owner,inbound_combo,undated_owner,undated_combo)
 
 
-def check_expense_room(db,pid,room,owner,source,category,amount,*,prefix='',detail='',planned_prefix=''):
+def check_expense_room(db,pid,room,owner,source,category,amount,*,dates_incomplete=False,prefix='',detail='',planned_prefix=''):
     combo=(owner,source,category)
     checks=(('全專案控管額度',room.project),
             (f'經費類別「{source}」控管額度',room.source.get(source,0)),
-            (f'單位「{owner}」控管額度',room.owner.get(owner,0)),
-            (f'控管組「{owner}／{source}／{category}」',room.combo.get(combo,0)))
+            (f'單位「{owner}」控管額度',room.owner_after(owner,amount,dates_incomplete)+amount),
+            (f'控管組「{owner}／{source}／{category}」',room.combo_after(combo,amount,dates_incomplete)+amount))
     for level,(label,left) in enumerate(checks):
         if amount<=left:continue
         if level==3:
@@ -152,15 +242,7 @@ def validate_ledger_caps(db,pid):
 
 
 def ledger_cap_balances(db,pid):
-    items=totals(db,pid);owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
-    result={('project',):sum(x['budget']-x['spent'] for x in items)}
-    for item in items:
-        value=item['budget']-item['spent']
-        for key in (('owner',item['owner']),('source',item['source']),('combo',item['owner'],item['source'],item['category'])):
-            result[key]=result.get(key,0)+value
-    for owner,amount in owner_reserved.items():result[('owner',owner)]=result.get(('owner',owner),0)-amount
-    for key,amount in combo_reserved.items():result[('combo',*key)]=result.get(('combo',*key),0)-amount
-    return result
+    return cap_state(db,pid)['balances']
 
 
 def validate_reserved_funding(db,pid):
@@ -205,23 +287,9 @@ def check_ledger_caps(db, pid, scope='all', *, owner=None, source=None, category
     caps. levels can order several affected caps without inspecting unrelated
     combinations. The returned exception preserves the existing message.
     """
-    items=totals(db,pid)
-    owner_reserved,combo_reserved=cross_unit_reservations(db,pid)
-    balances={}
-    for item in items:
-        value=item['budget']-item['spent']
-        for key in (('project',),('source',item['source']),('owner',item['owner']),
-                    ('combo',item['owner'],item['source'],item['category'])):
-            balances[key]=balances.get(key,0)+value
-    # Only existing budget groups are checked, same as the former validate_ledger_caps.
-    for name,amount in owner_reserved.items():
-        key=('owner',name)
-        if key in balances:balances[key]-=amount
-    for combo,amount in combo_reserved.items():
-        key=('combo',*combo)
-        if key in balances:balances[key]-=amount
+    state=cap_state(db,pid);balances=state['balances'];combo_reserved=state['combo_reserved']
     if project_limit is not None:
-        balances[('project',)]=project_limit-sum(item['spent'] for item in items)
+        balances[('project',)]=project_limit-sum(item['spent'] for item in totals(db,pid))
     if levels is not None:
         keys=[]
         for level in levels:
