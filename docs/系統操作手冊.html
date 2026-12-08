@@ -1,740 +1,133 @@
 <!doctype html>
-<html lang="zh-Hant">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="經費管理系統操作手冊：專案、預算、核銷、流用、匯入匯出、Email 與備份操作說明。">
-<title>經費管理系統操作手冊</title>
-<link rel="stylesheet" href="assets/manual.css">
-</head>
-<body>
-<a class="skip-link" href="#main">跳到主要內容</a>
-<div class="layout">
-<nav class="toc" aria-label="章節目錄"><span class="toc-title">章節目錄</span><ol>
-<li><a href="#tasks"><span>1</span>我想要……（任務索引）</a></li>
-<li><a href="#start"><span>2</span>開始使用</a></li>
-<li><a href="#terms"><span>3</span>基本名詞</a></li>
-<li><a href="#projects"><span>4</span>所有專案</a></li>
-<li><a href="#overview"><span>5</span>專案總覽</a></li>
-<li><a href="#budget"><span>6</span>專案經費</a></li>
-<li><a href="#expenses"><span>7</span>核銷紀錄</a></li>
-<li><a href="#transfers"><span>8</span>經費流用</a></li>
-<li><a href="#estimate"><span>9</span>補充保費估算</a></li>
-<li><a href="#application"><span>10</span>流用科目變更</a></li>
-<li><a href="#options"><span>11</span>選項資料</a></li>
-<li><a href="#email"><span>12</span>Email報表</a></li>
-<li><a href="#import"><span>13</span>匯入資料</a></li>
-<li><a href="#export"><span>14</span>匯出資料</a></li>
-<li><a href="#backup"><span>15</span>備份與還原</a></li>
-<li><a href="#workflows"><span>16</span>常用流程</a></li>
-<li><a href="#recovery"><span>17</span>出錯補救</a></li>
-<li><a href="#interface"><span>18</span>表單與畫面操作</a></li>
-<li><a href="#faq"><span>19</span>常見問題</a></li>
-</ol></nav>
-<main id="main" tabindex="-1">
-<header class="doc-head"><span class="tag">使用說明</span>
-<h1>經費管理系統操作手冊</h1>
-<p class="lead">建立專案、編列預算、登錄核銷與經費流用，並產生報表、寄送 Email 報告及備份資料。系統只在這台電腦上使用，供單人操作。</p></header>
-<div class="ai-note" role="note"><p><b>要讓 AI 工具讀取本手冊嗎？</b></p><p>若要讓 ChatGPT、Gemini、Copilot 等 AI 工具讀取本手冊來回答操作問題，請<strong>優先提供 Markdown 版</strong>（同資料夾的 <code>系統操作手冊.md</code>）。兩份內容相同，HTML 版適合人閱讀。</p></div>
-<div class="summary" aria-label="閱讀說明"><p><b>畫面名稱：</b>以框線標示的文字（例如 <span class="ui">＋ 新增專案</span>）是畫面上的按鈕、分頁或欄位，名稱與系統畫面相同。</p><p><b>狀態顏色：</b><span class="st st-pending">待核銷</span> <span class="st st-planned">規劃中</span> 需要留意；<span class="st st-over">超支</span> 表示金額不足；<span class="st st-done">已核銷</span> <span class="st st-executed">已流用</span> 已生效；<span class="st st-void">作廢</span> 不計入金額；<span class="st st-locked">已鎖定</span> 不能修改。</p></div>
-
-<section id="tasks">
-<h2><span class="no">1</span>我想要……（任務索引）</h2>
-<p>依你想做的事，找到操作方式。</p>
-<div class="tbl"><table>
-<thead><tr><th>我想要</th><th>怎麼做</th><th>詳細說明</th></tr></thead>
-<tbody>
-<tr><td>建立新專案</td><td>「所有專案」頁按 <span class="ui">＋ 新增專案</span></td><td><a href="#projects">所有專案</a></td></tr>
-<tr><td>修改專案日期、名稱或經費總額</td><td>進入專案後，按頂端專案選單旁的齒輪按鈕（⚙）</td><td><a href="#projects">所有專案</a></td></tr>
-<tr><td>編列預算</td><td><span class="ui">專案經費</span> → <span class="ui">＋ 新增預算</span>，或用 <span class="ui">匯入資料</span> 的「預算」頁籤</td><td><a href="#budget">專案經費</a></td></tr>
-<tr><td>查某個科目還剩多少錢</td><td><span class="ui">專案經費</span> → <span class="ui">預算明細</span> 看「可用餘額」欄</td><td><a href="#budget">專案經費</a></td></tr>
-<tr><td>登錄一張發票或收據</td><td><span class="ui">核銷紀錄</span> → <span class="ui">＋ 新增核銷批次</span> → 填明細</td><td><a href="#expenses">核銷紀錄</a></td></tr>
-<tr><td>補填 <span class="st st-pending">待核銷</span> 的日期</td><td>到 <span class="ui">核銷紀錄</span> 補填缺少的登錄日期或憑證日期</td><td><a href="#expenses">核銷紀錄</a></td></tr>
-<tr><td>修改核銷的金額、單位或科目</td><td><span class="ui">核銷紀錄</span> 該列按 <span class="ui">編輯</span></td><td><a href="#expenses">核銷紀錄</a></td></tr>
-<tr><td>作廢一筆核銷</td><td><span class="ui">核銷紀錄</span> 勾選 → <span class="ui">作廢</span></td><td><a href="#expenses">核銷紀錄</a></td></tr>
-<tr><td>取消作廢</td><td><span class="ui">作廢</span> 分頁勾選 → <span class="ui">復原</span></td><td><a href="#expenses">核銷紀錄</a></td></tr>
-<tr><td>把 A 科目（或單位）的錢挪到 B</td><td><span class="ui">經費流用</span> → <span class="ui">＋ 新增流用</span>，狀態選 <span class="st st-executed">已流用</span></td><td><a href="#transfers">經費流用</a></td></tr>
-<tr><td>先記下準備挪的錢，還沒定案</td><td><span class="ui">經費流用</span> → <span class="ui">＋ 新增流用</span>，狀態選 <span class="st st-planned">規劃中</span></td><td><a href="#transfers">經費流用</a></td></tr>
-<tr><td>變更流用狀態</td><td>勾選 → <span class="ui">轉為已流用</span> 或 <span class="ui">轉為規劃中</span>，也可單筆編輯狀態</td><td><a href="#transfers">經費流用</a></td></tr>
-<tr><td>把已流用改回規劃中</td><td>該筆按 <span class="ui">編輯</span>，狀態改為「規劃中」</td><td><a href="#transfers">經費流用</a></td></tr>
-<tr><td>修改 <span class="st st-locked">已鎖定</span> 的流用</td><td>勾選 → <span class="ui">解鎖</span>，再按 <span class="ui">編輯</span></td><td><a href="#transfers">經費流用</a></td></tr>
-<tr><td>查某段期間各科目因流用增減多少</td><td><span class="ui">經費流用變更</span> 填日期 → <span class="ui">查詢</span></td><td><a href="#application">經費流用變更</a></td></tr>
-<tr><td>估算補充保費</td><td><span class="ui">補充保費估算</span> → <span class="ui">估算科目（N）</span></td><td><a href="#estimate">補充保費估算</a></td></tr>
-<tr><td>新增或修改單位、科目名稱</td><td><span class="ui">選項資料</span></td><td><a href="#options">選項資料</a></td></tr>
-<tr><td>寄經費報告給各單位或主管</td><td><span class="ui">Email報表</span> → <span class="ui">寄送報表</span></td><td><a href="#email">Email報表</a></td></tr>
-<tr><td>更換寄件密碼</td><td><span class="ui">Email報表</span> → <span class="ui">寄件設定</span> 分頁</td><td><a href="#email">Email報表</a></td></tr>
-<tr><td>修改或刪除收件人</td><td><span class="ui">Email報表</span> → <span class="ui">收件人清單</span> 分頁</td><td><a href="#email">Email報表</a></td></tr>
-<tr><td>產生 Excel、PDF 報表</td><td><span class="ui">匯出資料</span></td><td><a href="#export">匯出資料</a></td></tr>
-<tr><td>用 Excel 一次匯入很多筆</td><td>左側「匯入與匯出」→ <span class="ui">匯入資料</span>，選擇「預算／核銷／流用」頁籤</td><td><a href="#import">匯入資料</a></td></tr>
-<tr><td>匯入錯了要撤回</td><td>系統沒有撤銷鍵，見「出錯補救」</td><td><a href="#recovery">出錯補救</a></td></tr>
-<tr><td>備份資料</td><td>左側下方備份狀態 → <span class="ui">下載資料庫備份</span></td><td><a href="#backup">備份與還原</a></td></tr>
-<tr><td>搬到另一台電腦</td><td>備份 → 新電腦啟動系統 → 還原 → 重新輸入寄件密碼</td><td><a href="#workflows">常用流程</a></td></tr>
-<tr><td>月底對帳</td><td>處理待核銷 → 檢查超支 → 匯出報表 → 備份</td><td><a href="#workflows">常用流程</a></td></tr>
-<tr><td>專案結案</td><td>清掉待核銷與規劃中流用 → 匯出最終報表 → 備份</td><td><a href="#workflows">常用流程</a></td></tr>
-</tbody></table></div>
-</section>
-
-<section id="start">
-<h2><span class="no">2</span>開始使用</h2>
-<p>啟動系統、認識畫面，並完成第一次的設定。</p>
-<h3>啟動與停止系統</h3>
-<p>先下載免安裝版壓縮檔、解壓縮，進入「經費管理系統」資料夾；不需先安裝 Python。若 Windows 擋下，先在壓縮檔按右鍵選「內容」，勾選「解除封鎖」，再解壓縮。</p>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>經費管理系統操作手冊</title><link rel="stylesheet" href="assets/manual.css"></head><body>
+<a class="skip-link" href="#main">跳到主要內容</a><div class="layout">
+<nav class="toc" aria-label="章節目錄"><span class="toc-title">章節目錄</span><ol><li><a href="#quickstart">快速上手</a></li><li><a href="#start">開始使用</a></li><li><a href="#terms">名詞</a></li><li><a href="#rules">重要規則</a></li><li><a href="#workflows">常用流程</a></li><li><a href="#backup">備份與還原</a></li><li><a href="#messages">看到這個訊息怎麼辦</a></li></ol></nav>
+<main id="main" tabindex="-1"><header class="doc-head"><span class="tag">使用說明</span><h1>經費管理系統操作手冊</h1></header>
+<p class="ai-note"><strong>給 AI 工具的說明：</strong> 回答操作問題時優先讀取這份 Markdown 手冊；HTML 版適合直接閱讀，快速上手另附畫面截圖。畫面上的按鈕與欄位名稱以「」標示。</p>
+<p>這套系統在本機管理專案經費，並提供預算、核銷、流用、報表和備份。</p>
+<section id="quickstart"><h2><span class="no">1</span>快速上手</h2>
 <ol class="steps">
-<li><b>在 Windows 檔案總管中，雙擊「啟動經費管理.bat」</b></li>
-<li><b>瀏覽器會自動開啟系統頁面</b></li>
-<li><b>要停止系統時，關閉啟動程式的黑色命令視窗</b><p>只關閉瀏覽器分頁不會停止系統。</p></li>
+<li><strong>建立專案。</strong> 到「所有專案」，按「＋ 新增專案」。填專案名稱、編號、執行起迄日及經費總額後儲存，再按專案的「瀏覽」。<figure class="quickshot"><img src="assets/screens/quickstart-1.png" alt="快速上手第 1 步畫面" loading="lazy"></figure></li>
+<li><strong>新增預算。</strong> 到「專案經費」，按「＋ 新增預算」，填經費類別、單位、屬性、科目與初始預算後儲存。大量資料可改用「匯入」下載範本。<figure class="quickshot"><img src="assets/screens/quickstart-2.png" alt="快速上手第 2 步畫面" loading="lazy"></figure></li>
+<li><strong>記第一筆核銷。</strong> 到「核銷紀錄」，按「＋ 新增核銷批次」，填批次說明和登錄日期；接著填憑證日期、科目、金額及其他明細。日期未填齊的支出會列為「待核銷」。<figure class="quickshot"><img src="assets/screens/quickstart-3.png" alt="快速上手第 3 步畫面" loading="lazy"></figure></li>
+<li><strong>查看餘額。</strong> 到「專案經費」切換「預算明細」，查看「可用餘額」；實際可登錄金額請看核銷表單的「本筆最多」。<figure class="quickshot"><img src="assets/screens/quickstart-4.png" alt="快速上手第 4 步畫面" loading="lazy"></figure></li>
+<li><strong>備份。</strong> 點左側下方的備份狀態，開啟「資料與備份」，按「下載資料庫備份」，把下載的檔案存到安全位置。<figure class="quickshot"><img src="assets/screens/quickstart-5.png" alt="快速上手第 5 步畫面" loading="lazy"></figure></li>
 </ol>
-<p>所有資料都存在這台電腦裡，不會上傳到網路。</p>
-<p>更新時下載新版免安裝版壓縮檔，解壓縮覆蓋舊的「經費管理系統」資料夾。壓縮檔不含 <code>data/</code>，資料會保留；啟動後會依版本自動備份並升級。更新前仍建議先下載資料庫備份。若使用原始碼版，需先安裝 Python 3.8 或更新版本；第一次啟動會建立 <code>.venv</code>。</p>
-
-<h3>認識畫面</h3>
-<div class="tbl"><table>
-<thead><tr><th>位置</th><th>內容</th></tr></thead>
-<tbody>
-<tr><td>頂端列</td><td><span class="ui">目前專案</span> 下拉選單切換專案；齒輪按鈕（⚙）修改目前專案的資料；<span class="ui">主題</span> 選單切換淺色、深色或自訂顏色；左上角圖示可點選更換。</td></tr>
-<tr><td>左側導覽</td><td>各功能頁面。</td></tr>
-<tr><td>左側下方</td><td>備份狀態（例如「已備份 今天 09:12」，失敗時顯示紅色「備份失敗」）。點開 <span class="ui">資料與備份</span> 視窗，可下載備份、從檔案還原，或從自動備份清單還原。</td></tr>
-</tbody></table></div>
-<p>在 <span class="ui">所有專案</span> 頁時，左側只顯示 <span class="ui">所有專案</span>。按專案的 <span class="ui">瀏覽</span> 進入專案後，才會出現其他功能。</p>
-
-<h3>第一次使用的設定順序</h3>
-<ol class="steps">
-<li><b>建立專案</b><p>在「所有專案」頁按 <span class="ui">＋ 新增專案</span> 填寫基本資料。系統會自動建立 5 個預設選項：經費類別「補助款」「自籌款」，經費屬性「人事費」「業務費」「資本門」。</p></li>
-<li><b>編列預算</b><p>到 <span class="ui">匯入資料</span> 的「預算」頁籤匯入，或到 <span class="ui">專案經費</span> 切換至 <span class="ui">預算明細</span> 逐筆新增。新增預算時可在下拉直接新增經費類別、單位、經費屬性及預算科目；預算匯入也能在確認時建立缺少的選項。</p></li>
-<li><b>需要時管理選項</b><p>要改名、刪除或大量建立選項，再到 <span class="ui">選項資料</span> 處理。</p></li>
-<li><b>核對預算</b><p>在 <span class="ui">專案經費</span> 的總表或明細確認金額無誤後，再開始登錄核銷與流用。</p></li>
-</ol>
-
-<details>
-<summary>什麼時候需要安裝選用套件？</summary>
-<div>
-<p>免安裝版已內建 PDF 與 Email 元件，不需另外安裝。原始碼版的匯出 PDF、Email 附上 PDF、寄送 Email 需要選用套件；如果啟動時略過了安裝，或功能無法使用，可以這樣補裝：</p>
-<ol>
-<li>先關閉系統。如果系統資料夾裡沒有 <code>.venv</code> 資料夾，先啟動系統一次再關閉。</li>
-<li>雙擊系統資料夾中的 <code>Install-optional-packages.bat</code>。</li>
-<li>依選單選擇 PDF、Email 或全部安裝。</li>
-</ol>
-</div>
-</details>
 </section>
-
-<section id="terms">
-<h2><span class="no">3</span>基本名詞</h2>
-<p>系統如何分類經費，以及各種狀態和金額的意思。</p>
-<h3>預算明細由四種選項組成</h3>
-<p>每一筆預算都由四種選項組合而成。選項在 <span class="ui">選項資料</span> 管理，每個專案各自獨立。</p>
-<div class="tbl"><table>
-<thead><tr><th>選項</th><th>意思</th><th>例子</th></tr></thead>
-<tbody>
-<tr><td>經費類別</td><td>錢從哪裡來</td><td>補助款、自籌款</td></tr>
-<tr><td>單位</td><td>誰負責用這筆錢</td><td>A 單位、計畫主持人</td></tr>
-<tr><td>經費屬性</td><td>錢的大分類</td><td>人事費、業務費、資本門</td></tr>
-<tr><td>預算科目</td><td>實際花在什麼項目</td><td>耗材、國內差旅費、臨時工資</td></tr>
-</tbody></table></div>
-<p><strong>預算明細</strong>＝「經費類別＋單位＋經費屬性＋預算科目」的一個組合及其金額。例如「補助款／A 單位／業務費／耗材，50,000 元」就是一筆預算明細。每筆核銷和流用都要對應到一筆預算明細。</p>
-
-<h3>核銷有三種狀態</h3>
-<div class="tbl"><table>
-<thead><tr><th>狀態</th><th>怎麼判斷</th><th>會不會占用經費</th></tr></thead>
-<tbody>
-<tr><td><span class="st st-done">已核銷</span></td><td>已填登錄日期，且沒有作廢</td><td>會</td></tr>
-<tr><td><span class="st st-pending">待核銷</span></td><td>登錄日期或憑證日期任一未填、登錄日期晚於今天，且沒有作廢</td><td><span class="key">會。</span>雖然尚未完成核銷，仍然先扣額度</td></tr>
-<tr><td><span class="st st-void">作廢</span></td><td>已標記作廢</td><td>不會，只保留紀錄供查核</td></tr>
-</tbody></table></div>
-
-<h3>流用有兩種狀態</h3>
-<div class="tbl"><table>
-<thead><tr><th>狀態</th><th>意思</th></tr></thead>
-<tbody>
-<tr><td><span class="st st-planned">規劃中</span></td><td>只是先記下來，預算不會改變，但可能會圈存額度（見下方「圈存」）</td></tr>
-<tr><td><span class="st st-executed">已流用</span></td><td>正式生效，預算會真的移動</td></tr>
-</tbody></table></div>
-<p>另外，每筆流用都可以「鎖定」。<span class="st st-locked">已鎖定</span> 的流用不能編輯或刪除，用來防止誤改。</p>
-
-<h3>餘額與圈存</h3>
-<p><strong>控管組</strong>由單位、經費類別及經費屬性組成。控管組的已核銷、待核銷及規劃圈存合計不能超過預算。科目只是組內分類，流用依科目公司帳餘額判斷，待核銷不扣科目公司帳餘額，但仍占用控管組額度。</p>
-<div class="example"><b>例子：同控管組流用</b><p>甲、乙同屬一個控管組，甲科目公司帳餘額不足時，可以使用乙的餘額流用給甲。若甲有尚未核銷的待核銷款，這筆款不會單獨阻止流出；但仍會占用控管組額度。</p></div>
-<div class="tbl"><table>
-<thead><tr><th>名詞</th><th>意思</th></tr></thead>
-<tbody>
-<tr><td>初始預算</td><td>當初編列的金額</td></tr>
-<tr><td>流用後預算</td><td>初始預算＋已流用的流入－已流用的流出</td></tr>
-<tr><td>帳面餘額</td><td>流用後預算－已核銷－待核銷</td></tr>
-<tr><td>圈存</td><td>規劃中流用先扣住、準備流出的金額</td></tr>
-<tr><td>可用餘額</td><td>帳面餘額－圈存。<span class="key">這是實際還能核銷或流出的金額</span></td></tr>
-<tr><td><span class="st st-over">超支</span></td><td>帳面餘額小於 0</td></tr>
-</tbody></table></div>
-<div class="example"><b>例子：圈存</b>
-<p>「耗材」帳面餘額 10,000 元。你新增一筆 <span class="st st-planned">規劃中</span> 流用，準備從耗材挪 3,000 元到差旅費。系統會先扣住這 3,000 元，所以耗材的可用餘額變成 7,000 元，最多只能再核銷 7,000 元。這筆流用轉為已流用或被刪除後，圈存就會解除。</p>
-</div>
-<p>只有規劃中流用的流出單位、經費屬性、預算科目和金額都填齊時，才會圈存。</p>
-
-<h3>兩種執行率</h3>
-<div class="pair">
-<div><h4>真實執行率</h4><p>已核銷 ÷ 專案經費總額。用於對外報告。</p></div>
-<div><h4>預估執行率</h4><p>（已核銷＋待核銷）÷ 專案經費總額。用來掌握含待核銷的使用狀況。</p></div>
-</div>
-<div class="example"><b>例子：執行率</b>
-<p>專案經費總額 1,000,000 元，已核銷 300,000 元，待核銷 100,000 元。真實執行率是 30.00%，預估執行率是 40.00%。</p>
-</div>
+<section id="start"><h2><span class="no">2</span>開始使用</h2>
+<h3>啟動與停止</h3>
+<ul class="steps">
+<li>免安裝版解壓縮後，雙擊「啟動經費管理.bat」；瀏覽器會自動開啟。若 Windows 擋下，先在壓縮檔「內容」勾選「解除封鎖」，再解壓縮。</li>
+<li>停止時關閉啟動程式的黑色命令視窗；只關閉瀏覽器分頁不會停止程式。資料都留在本機。</li>
+<li>更新免安裝版時，解壓縮新版覆蓋原資料夾；<code>data/</code> 不含在發行壓縮檔內。更新前仍建議先下載備份。</li>
+</ul>
+<h3>選用套件</h3>
+<p>免安裝版已內建 PDF 與 Email 元件。原始碼版需要 Python 3.8 以上；若略過選用套件安裝，PDF 匯出或寄送 Email 無法使用時，請重新執行安裝腳本並選擇安裝選用套件。寄件信箱的設定步驟另見 <a href="系統設定%20Gmail%20SMTP%20教學.html">系統設定 Gmail SMTP 教學</a>。</p>
 </section>
-
-<section id="projects">
-<h2><span class="no">4</span>所有專案</h2>
-<p>建立、查看、修改和刪除專案。</p>
-<h3>查看專案清單</h3>
-<ul>
-<li>分頁有 <span class="ui">執行中</span>、<span class="ui">未執行</span>、<span class="ui">已完成</span>、<span class="ui">總覽</span>。狀態由執行起訖日和今天的日期自動決定，不需手動設定。</li>
-<li>尚未結束、而且三個月內就到期的專案，名稱前會顯示計時器圖示（⏱️）。</li>
-<li>清單列出每個專案的真實執行率和預估執行率。</li>
-<li>按 <span class="ui">瀏覽</span> 進入該專案。</li>
-</ul>
-<h3>匯出專案清單</h3>
-<p>在清單右上方選 <span class="ui">匯出狀態</span> 和 <span class="ui">格式</span>（Excel、Markdown、PDF），按 <span class="ui">匯出專案</span>。</p>
-<h3>新增專案</h3>
-<p>在「所有專案」頁按 <span class="ui">＋ 新增專案</span>，填寫以下欄位後儲存：</p>
-<div class="tbl"><table>
-<thead><tr><th>欄位</th><th>說明</th></tr></thead>
-<tbody>
-<tr><td>專案名稱（必填）</td><td>顯示在清單和報表</td></tr>
-<tr><td>專案編號（必填）</td><td>不可和其他專案重複，建議使用學校專案管理系統的編號</td></tr>
-<tr><td>執行起日、執行迄日（必填）</td><td>核銷和流用的日期都必須在這段期間內</td></tr>
-<tr><td>專案經費總額（必填）</td><td>預算明細合計不可超過這個金額</td></tr>
-<tr><td>執行單位、聯絡人、電話、Email</td><td>選填</td></tr>
-</tbody></table></div>
-<h3>修改專案資料</h3>
-<p>進入專案後，按頂端 <span class="ui">目前專案</span> 旁的齒輪按鈕（⚙），修改後儲存。以下情況無法儲存：</p>
-<ul>
-<li>縮短執行期間後，既有核銷的日期或流用日期落在期間外。</li>
-<li>專案經費總額低於已編列的預算合計。</li>
-</ul>
-<h3>刪除專案</h3>
-<ol class="steps">
-<li><b>按齒輪按鈕（⚙）開啟專案資料，按 <span class="ui">刪除</span></b></li>
-<li><b>在「永久刪除專案」視窗輸入專案編號</b></li>
-<li><b>按 <span class="ui">永久刪除</span></b></li>
-</ol>
-<div class="callout danger"><b>刪除後無法復原</b>
-<p>這個專案的預算、核銷、流用、收件人等所有資料都會永久刪除。刪除前請先按 <span class="ui">下載資料庫備份</span>。</p>
-</div>
-</section>
-
-<section id="overview">
-<h2><span class="no">5</span>專案總覽</h2>
-<p>進入專案後的第一頁，一次查看執行狀況。</p>
-<h3>摘要卡片</h3>
-<div class="tbl"><table>
-<thead><tr><th>卡片</th><th>內容</th></tr></thead>
-<tbody>
-<tr><td>專案經費總額</td><td>專案設定的經費上限</td></tr>
-<tr><td>真實執行</td><td>已核銷金額及真實執行率</td></tr>
-<tr><td>預估執行</td><td>已核銷＋待核銷的金額、預估執行率，以及其中待核銷的金額</td></tr>
-<tr><td>預估未規劃餘額</td><td>專案經費總額－（已核銷＋待核銷），並顯示超支的預算明細筆數</td></tr>
-</tbody></table></div>
-<h3>真實／預估切換與其他區塊</h3>
-<p>彙總區可切換「真實執行」與「預估執行（含待核銷）」；預設真實執行，系統會記住上次選擇。摘要卡片在兩種模式都同時顯示真實與預估。</p>
-<ul>
-<li><strong>筆記區：</strong>寫下專案備忘事項，按 <span class="ui">儲存筆記</span> 保存。</li>
-<li><strong>每月執行率：</strong>真實模式按登錄日期累積已核銷金額；預估模式另加一條含待核銷的預估線。待核銷全部計入本月；本月在專案期間外時放在最近的首月或末月。分母都是專案經費總額。</li>
-<li><strong>依經費類別與經費屬性：</strong>表格依資料列長高，每個經費類別先列「類別小計」，再分列經費屬性，最後以全表流用後預算合計為分母列出「總合計」。真實模式顯示流用後預算、已核銷、可用餘額與真實執行率；預估模式另顯示待核銷，執行率含待核銷。</li>
-<li><strong>依單位：</strong>真實模式顯示流用後預算、可用餘額與真實執行率；預估模式另顯示待核銷。按 <span class="ui">查看</span> 會跳到專案經費總表，並套用該單位篩選。</li>
-<li><strong>待核銷：</strong>列出所有 <span class="st st-pending">待核銷</span> 紀錄，可按 <span class="ui">編輯</span> 直接處理。</li>
-</ul>
-<div class="callout warn"><b>表格的執行率和摘要卡片不同</b><p>百分比四捨五入顯示小數點後兩位。兩張表的真實執行率＝已核銷 ÷ 該列流用後預算；預估執行率＝（已核銷＋待核銷）÷ 該列流用後預算。可用餘額在兩種模式都扣除待核銷及規劃流出。</p></div>
-</section>
-
-<section id="budget">
-<h2><span class="no">6</span>專案經費</h2>
-<p>預設顯示依經費類別、經費屬性與預算科目彙總的「專案經費總表」；點擊一列可切換至「預算明細」並帶入篩選條件。切換至明細後可新增、修改、篩選或刪除個別預算。</p>
-<h3>新增預算</h3>
-<ol class="steps">
-<li><b>按 <span class="ui">＋ 新增預算</span></b></li>
-<li><b>依序選擇「經費類別」「單位」「經費屬性」「預算科目」</b><p>若清單沒有要用的項目，可輸入名稱並按下拉最後的「＋ 新增」直接建立；改名、刪除或大量處理請到 <span class="ui">選項資料</span>。</p></li>
-<li><b>輸入「初始預算」後儲存</b><p>同樣的四項組合不能重複建立。但經費屬性不同就算不同組合，例如同一單位的「耗材」，可以分別建在業務費和資本門底下。</p></li>
-</ol>
-<p>新增儲存後表單保持開啟，保留經費類別、單位、經費屬性，清空預算科目和初始預算，可接著新增下一筆。編輯儲存後會關閉。</p>
-<h3>修改預算</h3>
-<p>在該列按 <span class="ui">編輯</span>。</p>
-<ul>
-<li>這筆預算已有核銷或流用紀錄時，只能改金額，不能改經費類別、單位、經費屬性或預算科目。</li>
-<li>調降金額後，如果專案或各層額度會少於已使用的金額（含待核銷），或會占用圈存，系統會拒絕儲存。</li>
-</ul>
-<h3>查看已編列多少</h3>
-<p>專案經費的表格卡片內顯示「專案總額」「已編列」「尚未編列」，並可切換「專案經費總表／預算明細」頁籤。預算合計可以少於專案經費總額，但不能超過。</p>
-<h3>篩選與查看</h3>
-<ul>
-<li>分頁：<span class="ui">正常</span>（沒有超支）、<span class="ui">超支</span>（有 <span class="st st-over">超支</span> 時分頁前會顯示警告圖示 ⚠️）、<span class="ui">總覽</span>。</li>
-<li>可依單位、經費類別篩選，或搜尋預算科目和單位；按 <span class="ui">清除</span> 取消條件。</li>
-<li>預設顯示控管組、預算科目、流用後預算、已核銷、待核銷、可用餘額；按表格上方 <span class="ui">其他功能</span> 中的 <span class="ui">顯示完整欄位</span> 可查看初始預算、流入、流出、帳面餘額。此開關也套用於專案經費總表，重新整理後會記住。</li>
-<li>表格只列科目。可用餘額是科目自己的數字；同控管組共用額度，登錄時請以表單的「本筆最多」為準。</li>
-</ul>
-<h3>預算科目什麼時候可以超支</h3>
-<p>只有<strong>同時</strong>符合以下兩個條件時，單一科目才能超支：</p>
-<ol>
-<li>同一個「單位＋經費類別＋經費屬性」底下，其他科目還有可用餘額。</li>
-<li>這個科目沒有被規劃中流用圈存。</li>
-</ol>
-<p>不符合時，系統會拒絕儲存。</p>
-<div class="example"><b>例子：科目超支</b>
-<p>A 單位的補助款業務費底下，耗材剩 0 元、差旅費剩 5,000 元。耗材最多可以超支 5,000 元，之後再用流用把差旅費的錢挪過來補平。</p>
-</div>
-<h3>刪除預算</h3>
-<p>勾選後按 <span class="ui">刪除</span>。以下情況不能刪除：該預算明細有核銷（包括作廢的）、有已流用紀錄，或有已鎖定的規劃中流用。可以刪除時，確認視窗會列出將一併刪除的資料。</p>
-</section>
-
-<section id="expenses">
-<h2><span class="no">7</span>核銷紀錄</h2>
-<p>登錄、修改、作廢和刪除核銷。</p>
-<h3>批次和明細是什麼</h3>
-<p>核銷以「紙本批次」為單位。一個批次就是一次送出的核銷單，裡面可以有多筆明細。同一批次的明細共用<strong>登錄日期</strong>和<strong>批次說明</strong>。清單中每一列是一筆明細。</p>
-<h3>新增核銷</h3>
-<ol class="steps">
-<li><b>按 <span class="ui">＋ 新增核銷批次</span>，填寫「登錄日期」和「批次說明」後儲存</b><p>第一筆明細儲存前不會建立批次；任一日期留白時，該明細為 <span class="st st-pending">待核銷</span>。</p></li>
-<li><b>填寫明細</b><p>填寫批次後會自動開啟明細表單。依序選擇「經費類別」「單位」「經費屬性」「預算科目」，再填「核銷金額」。選好單位後，表單會顯示<strong>可核銷上限</strong>，金額不要超過它。</p></li>
-<li><b>視需要填寫「憑證日期」「付款對象」「用途／備註」</b></li>
-<li><b>儲存後接著輸入下一筆</b><p>第一筆明細儲存成功後會留在明細表單並保留同一批次；欄位清空後可直接輸入下一筆。按 Esc 或「關閉表單」會開啟批次面板。從批次面板追加明細時也相同；編輯明細儲存後會關閉。</p></li>
-</ol>
-<h3>補填登錄日期</h3>
-<ol class="steps">
-<li><b>在清單中點選該筆的批次說明（顯示為「#編號 說明」），開啟批次面板</b></li>
-<li><b>按 <span class="ui">編輯批次</span>，填入登錄日期後儲存</b><p>有憑證日期的明細會變成 <span class="st st-done">已核銷</span>；憑證日期仍空白的明細維持 <span class="st st-pending">待核銷</span>。</p></li>
-</ol>
-<h3>在既有批次追加明細</h3>
-<p>開啟批次面板，按 <span class="ui">＋ 在此批次新增明細</span>。</p>
-<h3>修改一筆核銷</h3>
-<p>在該列按 <span class="ui">編輯</span>，可以修改單位、科目、金額、日期、付款對象和備註。登錄日期和批次說明是整批共用的，要改請用 <span class="ui">編輯批次</span>。</p>
-<h3>填寫規則</h3>
-<ul>
-<li>日期須在專案執行期間內；憑證日期不可晚於登錄日期。</li>
-<li>登錄日期晚於今天時，會提示「此登錄日期晚於今天，該日之前本批明細會列為待核銷」，但仍可儲存。</li>
-<li>金額須為整數元，可以是 0。</li>
-<li>付款對象可以不填。若填寫，每一位都要有分配金額，而且合計要等於核銷金額。名稱不可包含「;」或「；」。</li>
-</ul>
-<h3>核銷金額的上限</h3>
-<p><span class="st st-pending">待核銷</span> 和 <span class="st st-done">已核銷</span> 都會占用額度。核銷金額不能超過以下任何一項的剩餘額度：</p>
-<ul>
-<li>整個專案的預算合計</li>
-<li>該經費類別</li>
-<li>該單位（會扣除流到其他單位的圈存）</li>
-<li>該「單位＋經費類別＋經費屬性」組合（會扣除圈存）</li>
-</ul>
-<p>超過時，系統會拒絕儲存，並指出是哪一項超過。</p>
-<div class="callout"><b>找不到對應的預算明細時</b>
-<p>如果選的四項選項還沒有預算明細，儲存時會詢問是否建立「初始預算 0 元」的明細。按確認後，會同時建立明細和核銷；按取消則不儲存，表單內容保留。建立 0 元明細不會增加任何額度。</p>
-</div>
-<h3>作廢、取消作廢與刪除</h3>
-<p>勾選核銷後，可以按：</p>
-<div class="tbl"><table>
-<thead><tr><th>按鈕</th><th>結果</th></tr></thead>
-<tbody>
-<tr><td><span class="ui">作廢</span></td><td>變成 <span class="st st-void">作廢</span>：紀錄保留，但不計入金額。適合處理退件或取消的核銷。</td></tr>
-<tr><td><span class="ui">復原</span></td><td>取消作廢，恢復計入金額。</td></tr>
-<tr><td><span class="ui">刪除</span></td><td>從清單移除，<span class="key">無法復原</span>。系統會保留一份唯讀紀錄，可按上方 <span class="ui">其他功能</span> 中的 <span class="ui">刪除紀錄</span> 查看原本的內容。</td></tr>
-</tbody></table></div>
-<p>執行前會顯示筆數、金額合計及各狀態的筆數，確認視窗預設停在「取消」。</p>
-<h3>篩選與查看</h3>
-<ul>
-<li>分頁：<span class="ui">待核銷</span>（有資料時顯示警告圖示 ⚠️）、<span class="ui">已核銷</span>、<span class="ui">作廢</span>、<span class="ui">總覽</span>、<span class="ui">批次</span>。</li>
-<li>可依預算科目、單位篩選，或搜尋批次說明、單位、預算科目、備註。</li>
+<section id="terms"><h2><span class="no">3</span>名詞</h2>
+<p>以下文字與畫面點開後的說明一致。</p>
+<ul class="steps">
+<li><strong>已核銷</strong>：登錄日期已到、兩個日期都填齊且未作廢的支出，會計入已使用金額。</li>
+<li><strong>待核銷</strong>：日期未填齊或登錄日期還沒到的支出，尚未完成核銷，但會先占用額度。</li>
+<li><strong>作廢</strong>：保留這筆紀錄供查核，金額不計入支出，也不占用額度。</li>
+<li><strong>規劃中</strong>：先記下準備移動的預算，尚未正式生效；填齊流出資料時會先保留流出額度。</li>
+<li><strong>已流用</strong>：預算已正式從流出科目移到流入科目，會計入報表。</li>
+<li><strong>已鎖定</strong>：這筆流用暫時不能編輯或刪除；先解鎖才能修改。</li>
+<li><strong>流用後預算</strong>：初始預算加上已流用的流入，再扣掉已流用的流出。</li>
+<li><strong>可用餘額</strong>：流用後預算扣除已核銷、待核銷和規劃流出後，這個科目還可使用的金額。實際上限以表單提示為準。</li>
+<li><strong>公司帳上限</strong>：以已正式入帳的金額計算的科目上限；待核銷尚未入帳，不會先扣掉。</li>
+<li><strong>真實執行率</strong>：已核銷金額 ÷ 專案經費總額；顯示已完成核銷的使用比例。</li>
+<li><strong>預估執行率</strong>：已核銷與待核銷金額合計 ÷ 專案經費總額；顯示把待核銷算進去後的使用比例。</li>
 </ul>
 </section>
-
-<section id="transfers">
-<h2><span class="no">8</span>經費流用</h2>
-<p>把預算從一筆預算明細挪到另一筆。</p>
-<h3>流用能做什麼</h3>
-<p>流用可以跨單位、跨預算科目，但有兩個限制：</p>
-<ol>
-<li>必須在<strong>同一個經費類別</strong>內，例如補助款不能挪到自籌款。</li>
-<li>流出和流入的<strong>經費屬性必須相同</strong>，例如業務費不能挪到人事費。</li>
-</ol>
-<div class="example"><b>例子：流用</b><p>從「補助款／A 單位／業務費／耗材」挪 5,000 元到「補助款／B 單位／業務費／國內差旅費」。</p></div>
-
-<h3>選「規劃中」還是「已流用」</h3>
-<ul>
-<li>錢確定要挪了 → 選 <span class="st st-executed">已流用</span>。</li>
-<li>只是先記下來，還沒定案 → 選 <span class="st st-planned">規劃中</span>。</li>
+<section id="rules"><h2><span class="no">4</span>重要規則</h2>
+<h3>額度怎麼算</h3>
+<ul class="steps">
+<li>預算明細由經費類別、單位、經費屬性與預算科目組成。支出會占用專案、經費類別、單位，以及同單位同屬性科目的共用額度。核銷表單會顯示本筆上限。</li>
+<li>科目帳面餘額＝流用後預算－已核銷－待核銷。規劃中流用的流出資料與金額填齊後，會先保留「規劃流出」金額。</li>
+<li>真實執行率與預估執行率都以專案經費總額為分母；專案經費總額為 0 時顯示「—」。</li>
 </ul>
-<div class="tbl"><table>
-<thead><tr><th>比較項目</th><th><span class="st st-planned">規劃中</span></th><th><span class="st st-executed">已流用</span></th></tr></thead>
-<tbody>
-<tr><td>必填欄位</td><td>可以只填已知的欄位</td><td>所有欄位都必填</td></tr>
-<tr><td>預算是否改變</td><td>不改變</td><td>改變</td></tr>
-<tr><td>是否圈存</td><td>流出項目和金額填齊時會圈存</td><td>不圈存，直接移動預算</td></tr>
-<tr><td>一般報表與 Email 附件</td><td>列出，並標示規劃中</td><td>列出</td></tr>
-<tr><td>流用科目變更</td><td>不列入</td><td>列入</td></tr>
-</tbody></table></div>
-
-<h3>新增流用</h3>
+<h3>什麼時候能超支</h3>
+<p>單一科目只有<strong>同時</strong>符合以下兩個條件，才能先超支，之後再用流用補平：</p>
 <ol class="steps">
-<li><b>按 <span class="ui">＋ 新增流用</span>，先選「狀態」：「規劃中」或「已流用」</b></li>
-<li><b>依欄位編號填寫</b><p>流用日期、經費類別、流出單位、流出經費屬性、流出預算科目、流入單位、流入經費屬性、流入預算科目、流用金額。</p></li>
-<li><b>確認額度後儲存</b><p>選好流出項目後，金額欄下方會顯示一行提示：「最多可流出 X 元」代表在這個金額內都可以流出；「⚠️ 可以流出，但○○之後會不夠 Y 元」仍可儲存，但這個科目已登錄、還沒核銷的支出會不夠付，之後要再流入補足；「不能流出：最多 Z 元，請改小金額」則不能儲存。</p></li>
+<li>同單位同屬性、同經費類別的其他科目還有可用餘額。</li>
+<li>要超支的科目沒有規劃流出。</li>
 </ol>
-<p>填寫時要注意：</p>
-<ul>
-<li>流用日期須在專案執行期間內；金額須為大於 0 的整數元。</li>
-<li>流出欄位通常要依序選，前一欄選好，下一欄才有選項。規劃中可以先跳過流出欄位，直接選流入單位。</li>
-<li>選了流出經費屬性後，流入經費屬性會自動帶入相同的屬性。</li>
-<li>流入預算科目只會列出全專案中，已有相同經費類別和經費屬性預算明細的科目。找不到想要的科目時，請先到 <span class="ui">預算明細</span> 建立。</li>
-<li>狀態選「已流用」時，若流入單位還沒有該科目的預算明細，會詢問是否建立 0 元明細；按取消則不儲存。</li>
-<li>流出和流入不可以是同一筆預算明細。</li>
-</ul>
-<p>流出科目清單依可流出額由高到低排列，0 元科目也可選。需要同時比較兩個單位時，按流用表單標題列的 <span class="ui">檢視預算明細 ↗</span> 開啟唯讀視窗。預設每邊顯示待核銷、可用餘額、規劃後可用；勾選「顯示完整欄位」可查看已核銷、規劃流出、規劃流入與公司帳上限。每邊最後列出小計。紅字「需補」代表請先流入補足。視窗會在主頁重新載入資料後更新，也可按「重新整理」。</p>
-
+<p>例如 A 單位的補助款業務費中，耗材剩 0 元、差旅費剩 5,000 元；耗材最多可先超支 5,000 元，之後再把差旅費的錢流用到耗材。儲存已核銷支出時，若科目因此超支，系統會要求確認。專案、經費類別、單位及同單位同屬性的總額限制仍會檢查。待核銷也占用額度；作廢紀錄不占用。</p>
+<h3>流用有什麼限制</h3>
+<ol class="steps">
+<li>流用必須在<strong>同一經費類別</strong>內，例如補助款不能挪到自籌款。</li>
+<li>流出與流入的<strong>經費屬性必須相同</strong>，例如業務費不能挪到人事費。</li>
+</ol>
+<p>例如可以從「補助款／A 單位／業務費／耗材」流用 5,000 元到「補助款／B 單位／業務費／國內差旅費」。</p>
 <h3>等待核准的流用怎麼記</h3>
 <ol class="steps">
-<li><b>先建立跨單位規劃流用</b><p>填妥流出項目與金額，以及流入單位、經費屬性、預算科目。流出端會先保留這筆金額。</p></li>
-<li><b>流入單位先記支出</b><p>新增核銷時先將登錄日期或憑證日期留白。可使用的金額以表單「最多可登錄」為準；這筆支出暫不列入正式對帳。</p></li>
-<li><b>流用核准後改為已流用</b><p>在流用紀錄編輯該筆，或勾選後批量轉為已流用。</p></li>
-<li><b>再補齊核銷日期</b><p>流用轉為已流用後，補上登錄日期與憑證日期，讓支出列入正式對帳。流用還沒改成已流用時補日期，系統會提示「不能填日期：要等「…」流用改成已流用」。若流用未獲核准，請先移走或刪除依靠它的支出，再刪除規劃流用。</p></li>
+<li>先建立跨單位「規劃中」流用，填齊流出項目、金額，以及流入單位、屬性、科目。</li>
+<li>流入單位可先登錄支出，但登錄日期或憑證日期先留白；看表單「最多可登錄」決定金額。</li>
+<li>流用核准後，把它改為「已流用」。</li>
+<li>再補齊核銷日期，支出才會列入正式對帳。若先補日期，系統會要求等流用正式生效。若想刪掉規劃流用，先調整靠它支應的支出。</li>
 </ol>
-<h3>把規劃中改為已流用</h3>
-<p><strong>單筆：</strong>按 <span class="ui">編輯</span>，補齊所有欄位，把狀態改為「已流用」後儲存。</p>
-<p><strong>多筆：</strong>勾選後按 <span class="ui">轉為已流用</span>。若流出科目轉換後的可用餘額仍為負數，確認視窗會列出不足金額；確認後仍可轉換。</p>
-<ol class="steps">
-<li><b>系統逐筆檢查</b><p>檢查日期、必填欄位、鎖定狀態、經費屬性和額度。只要有一筆不通過，就會列出每一筆的原因，<span class="key">整批都不轉換</span>。</p></li>
-<li><b>全部通過後，出現「確認轉為已流用」視窗</b><p>需要建立 0 元預算明細時，也會一併列在這裡。</p></li>
-<li><b>按 <span class="ui">確認並轉換</span> 才會執行</b></li>
-</ol>
-
-<h3>把已流用改回規劃中</h3>
-<p><strong>單筆：</strong>按 <span class="ui">編輯</span>，把狀態改為「規劃中」後儲存。</p>
-<p><strong>多筆：</strong>勾選未鎖定的已流用紀錄，按 <span class="ui">轉為規劃中</span>。系統會先整批試算；若有已鎖定或非已流用項目，或轉換會使經費上限／其他規劃圈存不足，會列出相關紀錄與原因，整批不會寫入。轉換會清除流入明細連結、保留流出明細及金額，既有 0 元流入明細會保留。若個別明細因此新增或加深透支，視窗會列出科目及前後餘額；按「取消」不寫入，按「仍要轉換」才儲存。</p>
-
-<h3>修改或刪除流用</h3>
-<ul>
-<li><span class="st st-locked">已鎖定</span> 的流用（列上顯示鎖頭圖示 🔒）沒有 <span class="ui">編輯</span> 按鈕，也不能刪除。請先勾選後按 <span class="ui">解鎖</span>。</li>
-<li>修改或刪除已流用紀錄時，如果會讓其他預算明細超支，系統會先列出受影響的科目和前後餘額，確認後才執行。</li>
-<li>如果會占用其他規劃中流用已圈存的額度，系統直接拒絕。</li>
-<li>刪除或修改規劃中流用時，如果流入單位有靠它支應的支出、會因此超支，系統直接拒絕並說明原因。</li>
-</ul>
-
-<h3>篩選與批次操作</h3>
-<ul>
-<li>分頁：<span class="ui">總覽</span>、<span class="ui">未鎖定</span>、<span class="ui">已鎖定</span>、<span class="ui">規劃中</span>（有資料時顯示警告圖示 ⚠️）。</li>
-<li>可依經費類別、流出單位、流入單位篩選，或輸入關鍵字搜尋。</li>
-<li>勾選後可以按 <span class="ui">轉為已流用</span>、<span class="ui">轉為規劃中</span>、<span class="ui">刪除</span>、<span class="ui">鎖定</span>、<span class="ui">解鎖</span>。狀態轉換只接受未鎖定且狀態相符的紀錄；試算有任何不合格項目或上限不足時整批拒絕。個別明細新增或加深透支會先要求確認。解鎖前會要求確認；選取的項目中有已鎖定紀錄時，刪除會被拒絕。</li>
-</ul>
 </section>
-
-<section id="estimate">
-<h2><span class="no">9</span>補充保費估算</h2>
-<p>依預算明細的可用餘額，估算要預留多少補充保費。</p>
-<ol class="steps">
-<li><b>選取科目</b><p>按 <span class="ui">估算科目（N）</span>，N 是已納入的科目數。在各「經費類別 › 經費屬性」分組勾選要納入的科目、取消勾選要移除的科目；<span class="ui">儲存（+a −b）</span> 顯示本次新增與移除筆數。若預算明細已刪除，原有設定會列在最後一組「已沒有預算明細的科目」，可取消勾選清除。</p></li>
-<li><b>確認倍率</b><p>篩選列左側按鈕顯示「共用倍率」（預設 2.11%）。按下可修改，最多兩位小數，所有科目一起套用。</p></li>
-<li><b>查看結果</b><p>結果依經費類別和經費屬性分組，並列出類別小計和總合計。可依經費類別、經費屬性、單位篩選；按 <span class="ui">檢視</span> 在視窗中查看每個單位和科目。</p></li>
-<li><b>匯出</b><p>在 <span class="ui">其他功能</span> 選單按 <span class="ui">匯出 Excel</span>，匯出內容依目前的篩選條件。</p></li>
-</ol>
-<p class="formula">計算方式：每筆預算明細的可用餘額（負數算 0）× 倍率<small>畫面並列兩種結果：「逐筆加總保費」是每筆先四捨五入再加總；「整組直接算」是先加總再四捨五入。兩者可能差幾元，請依單位規定擇一採用。</small></p>
-</section>
-
-<section id="application">
-<h2><span class="no">10</span>流用科目變更</h2>
-<p>查詢某一天或某段期間內，已流用紀錄讓各預算科目增減了多少。</p>
-<ol class="steps">
-<li><b>填寫「起日」「迄日」</b><p>只填一個日期就是查那一天。</p></li>
-<li><b>按 <span class="ui">查詢</span></b><p>畫面列出各科目的變更前預算、變更後預算和增減。</p></li>
-<li><b>需要留存時，按 <span class="ui">匯出此次查詢（Excel）</span></b></li>
-</ol>
-<ul>
-<li>結果依經費類別、經費屬性、預算科目分列，並合併各單位金額；只列出有變動的科目。</li>
-<li>只計算 <span class="st st-executed">已流用</span> 的紀錄，<span class="key">不含規劃中</span>。</li>
-</ul>
-<div class="example"><b>例子：流用科目變更</b>
-<p>耗材初始預算 50,000 元。3/1 流入 5,000 元，3/10 流出 2,000 元。查詢 3/1～3/31 的結果：</p>
-<ul>
-<li>變更前預算：50,000 元（起日當天的流用算在變更後）</li>
-<li>變更後預算：53,000 元</li>
-<li>增減：＋3,000 元</li>
-</ul>
-</div>
-<div class="callout warn"><b>修改初始預算會影響過去的查詢結果</b><p>計算時使用的是<strong>目前</strong>的初始預算。日後修改初始預算，過去期間的查詢結果也會跟著改變。</p></div>
-</section>
-
-<section id="options">
-<h2><span class="no">11</span>選項資料</h2>
-<p>管理本專案的單位、經費類別、經費屬性和預算科目。四種選項的意思見「基本名詞」。</p>
-<ul>
-<li>頁面有四個分頁，每種選項一頁。</li>
-<li><strong>新增：</strong>按 <span class="ui">＋ 新增多筆選項</span>，選擇資料類型，輸入名稱；按 <span class="ui">＋ 新增一筆</span> 可一次新增多個同類型的選項。</li>
-<li><strong>改名：</strong>按該選項的 <span class="ui">編輯</span>。改名後，所有用到這個選項的預算、核銷和流用都會一起更新，包括已鎖定的流用。</li>
-<li>名稱中的全形英數字和符號會自動轉成半形，例如「Ａ單位」會存成「A單位」。</li>
-</ul>
-<h3>哪裡可以使用尚未建立的選項</h3>
-<div class="pair">
-<div><h4>預算匯入</h4><p>缺少的選項會在確認匯入時自動新增。</p></div>
-<div><h4>新增預算</h4><p>四個選項欄可在下拉直接新增；改名、刪除或大量處理到 <span class="ui">選項資料</span>。</p></div>
-<div><h4>核銷匯入、流用匯入及其他手動新增</h4><p>只能用已建立的選項，缺少時請先到 <span class="ui">選項資料</span> 新增。</p></div>
-</div>
-<h3>刪除選項</h3>
-<div class="callout warn"><b>以下情況不能刪除</b>
-<p>勾選後按 <span class="ui">刪除</span>，系統會先列出相關資料。</p>
-<ul>
-<li>有核銷紀錄（包括作廢的）</li>
-<li>有已流用紀錄</li>
-<li>有已鎖定的規劃中流用</li>
-<li>刪除後會讓其他經費額度不足</li>
-</ul>
-<p>可以刪除時，確認視窗會列出將一併刪除的資料，例如相關的預算明細、未鎖定的規劃中流用、估算科目設定和單位收件人。只是想改名稱時，請用 <span class="ui">編輯</span>，不要刪除。</p>
-</div>
-</section>
-
-<section id="email">
-<h2><span class="no">12</span>Email報表</h2>
-<p>把專案經費報告寄給各單位和主管。每次都由你手動選擇收件人、預覽並確認後才寄出，系統不會自動寄信。</p>
-<p>標題列右側有 <span class="ui">寄送報表</span> 按鈕，下方分成 <span class="ui">收件人清單</span>、<span class="ui">寄送紀錄</span>、<span class="ui">寄件設定</span> 三個分頁。</p>
-<h3>第一次使用：設定寄件信箱</h3>
-<ol class="steps">
-<li><b>到 <span class="ui">寄件設定</span> 分頁，填寫寄信用的信箱設定（SMTP）</b><p>包括伺服器、連接埠、連線安全方式、登入帳號、密碼和寄件者顯示名稱。這些資料可向資訊人員取得；使用 Gmail 請參考 <a href="系統設定 Gmail SMTP 教學.html">Gmail SMTP 設定教學</a>。</p></li>
-<li><b>在測試收件信箱輸入自己的 Email，按 <span class="ui">儲存並寄送測試信</span></b><p>確認能收到信。也可以只按 <span class="ui">儲存寄件設定</span>。</p></li>
-</ol>
-<p>寄件設定全系統共用，在任一專案設定一次即可。密碼存在 Windows 的安全憑證區，不存在系統資料裡。</p>
-<h3>更換寄件密碼</h3>
-<p>到 <span class="ui">寄件設定</span> 分頁，在密碼欄輸入新密碼後儲存。密碼欄留白表示沿用原本的密碼。</p>
-<h3>新增、修改或刪除收件人</h3>
-<ul>
-<li><strong>新增：</strong>在 <span class="ui">收件人清單</span> 按 <span class="ui">新增收件人</span>，填寫類型、姓名／稱呼、Email、所屬單位。收件人只屬於目前這個專案。</li>
-<li><strong>修改：</strong>在該列按 <span class="ui">編輯</span>。</li>
-<li><strong>刪除：</strong>勾選後按 <span class="ui">刪除</span>。</li>
-<li>清單中的 Email 會部分隱藏，按遮罩的 Email 可看完整內容；操作欄的 <span class="ui">編輯</span> 可修改收件人。</li>
-</ul>
-<div class="pair">
-<div><h4>單位收件人</h4><p>固定只收到所屬單位的資料。所屬單位沒有預算明細時，寄送時不會列出這位收件人。</p></div>
-<div><h4>主管</h4><p>每次寄送時，可以個別選擇要收到哪些資料。</p></div>
-</div>
-<h3>寄送報表</h3>
-<ol class="steps">
-<li><b>按 <span class="ui">寄送報表</span>，勾選這次要寄的收件人，按 <span class="ui">下一步</span></b></li>
-<li><b>選擇「報表附件格式」</b><p>Excel、Markdown、PDF 可複選，至少選一種。</p></li>
-<li><b>如果有選主管，為每位主管選擇資料範圍</b><p>「經費摘要」「本單位」「經費摘要＋指定單位」或「經費摘要＋全部單位」。選「指定單位」時可以複選單位。</p></li>
-<li><b>按 <span class="ui">查看信件預覽</span></b><p>點選信件查看內容，看完按 <span class="ui">關閉</span> 回到上一個畫面。<span class="key">預覽不會寄出郵件。</span></p></li>
-<li><b>按 <span class="ui">確認寄送</span>，在跳出的確認視窗按「確定」</b></li>
-<li><b>等待寄送完成</b><p>畫面顯示寄送進度，寄完前不能關閉。完成後會顯示成功、失敗的數量和失敗名單。</p></li>
-</ol>
-<ul>
-<li>報告內容涵蓋專案開始日到寄送當下的所有紀錄，不需選擇月份。</li>
-<li>附件和 <span class="ui">匯出資料</span> 產生的報表格式相同。</li>
-<li>每位收件人的寄送結果都記錄在 <span class="ui">寄送紀錄</span> 分頁，按 <span class="ui">檢視</span> 可看錯誤原因。寄送失敗時，修正問題後重新寄送給那位收件人即可。</li>
-<li>刪除寄送紀錄不會收回已寄出的郵件。</li>
-</ul>
-</section>
-
-<section id="import">
-<h2><span class="no">13</span>匯入資料</h2>
-<p>用 Excel 或 CSV 檔，一次新增很多筆預算、核銷或流用。</p>
-<h3>匯入步驟</h3>
-<ol class="steps">
-<li><b>在左側「匯入與匯出」點選 <span class="ui">匯入資料</span>，再選「預算／核銷／流用」頁籤</b><p>第一次使用，請先按頁面上的 <span class="ui">下載預算範本 CSV</span>（或核銷、流用範本），照範本的欄位名稱填寫資料。</p></li>
-<li><b>按 <span class="ui">開始匯入</span>，選取或拖曳檔案</b><p>支援 <code>.xlsx</code>、<code>.xlsm</code>、<code>.csv</code>，可以一次選多個檔案。Excel 檔只讀取第一個工作表。</p></li>
-<li><b>選擇匯入方式，按 <span class="ui">檢查並預覽</span></b><p>預覽會列出錯誤、警告和需要確認的項目。<span class="key">預覽不會寫入任何資料。</span></p></li>
-<li><b>確認沒問題後按 <span class="ui">確認匯入</span></b><p>有錯誤時無法匯入，請修正檔案後按 <span class="ui">上一步</span> 重新檢查。只要有一筆錯誤，整批都不會匯入。</p></li>
-</ol>
-<h3>匯入預算明細</h3>
-<ul>
-<li>欄位：經費類別、單位、經費屬性、預算科目、初始預算，全部必填。</li>
-<li>缺少的選項會在確認匯入時自動新增。</li>
-<li>匯入方式：
-<ul>
-<li>「新增資料」：遇到已存在的相同預算明細會停止。</li>
-<li>「取代本專案全部預算」：刪除目前所有預算後重新建立。已有核銷或流用紀錄時不能使用。</li>
-</ul></li>
-</ul>
-<h3>匯入核銷紀錄</h3>
-<ul>
-<li>必填：經費類別、單位、經費屬性、預算科目、核銷金額。四項選項都必須已經建立。</li>
-<li>選填：登錄日期、憑證日期、批次說明、付款對象、分配金額、備註。登錄日期或憑證日期空白，或登錄日期晚於今天的列會是 <span class="st st-pending">待核銷</span>。</li>
-<li>找不到對應的預算明細時，預覽會列出，確認後建立 0 元明細。</li>
-<li>批次處理方式：
-<ul>
-<li>「每列獨立成批次」（預設）。</li>
-<li>「合併批次說明與登錄日期均相同的資料」：只有批次說明和登錄日期<strong>都有填寫、而且都相同</strong>的列才會合併。任一欄空白的列（例如待核銷）都各自成一批。</li>
-</ul></li>
-</ul>
-<h3>匯入流用紀錄</h3>
-<ul>
-<li>必填：流用日期、經費類別、流出單位、流出經費屬性、流出預算科目、流入單位、流入經費屬性、流入預算科目、流用金額。備註選填。</li>
-<li>匯入的流用<span class="key">一律是已流用、未鎖定</span>，不能匯入成規劃中。</li>
-<li>流入單位缺少預算明細時，確認後才建立 0 元明細。</li>
-</ul>
-<h3>資料格式</h3>
-<ul>
-<li><strong>日期：</strong>可寫成 <code>2026/03/01</code>、<code>2026-3-1</code> 或 <code>20260301</code>。Excel 的日期儲存格可以直接使用；CSV 裡的純數字（例如 <code>46100</code>）不會被當成日期。</li>
-<li><strong>金額：</strong>必須是整數元。<code>100.0</code> 可以，<code>100.5</code> 會被拒絕。</li>
-<li><strong>選項名稱：</strong>全形英數字和符號會轉成半形。</li>
-<li><strong>空白列：</strong>整列空白會略過。</li>
-</ul>
-<h3>預覽會檢查什麼</h3>
-<ul>
-<li><strong>欄位名稱：</strong>只接受範本上的欄位名稱。直接拿匯出的報表來匯入，通常會因欄位名稱不同而失敗。</li>
-<li><strong>疑似重複：</strong>核銷和流用會和既有紀錄及同一檔案的其他列比對。疑似重複時會標示出來，你確認後才能匯入。</li>
-<li><strong>列次：</strong>預覽表格的「列次」是檔案中的實際列號（標題是第 1 列，第一筆資料是第 2 列），和錯誤訊息、疑似重複標記裡的「第 N 列」相同，可以直接對照 Excel 找到該列。一次上傳多個檔案時，會顯示「檔名：列號」。</li>
-<li><strong>日期警告：</strong>登錄日期晚於今天時會提醒，但不會阻擋匯入。</li>
-<li><strong>額度：</strong>匯入後不能超過專案和各層的經費額度。流用還會檢查流出項目的可用餘額，以及兩邊的經費屬性是否相同。</li>
-</ul>
-</section>
-
-<section id="export">
-<h2><span class="no">14</span>匯出資料</h2>
-<p>產生專案經費報表，用來留存或提供給別人。</p>
-<ol class="steps">
-<li><b>選擇資料範圍</b><p>「專案彙總」：專案經費總表、核銷彙總、流用紀錄。「所選單位」：各單位的經費總表、核銷明細、流用紀錄。「專案彙總＋所選單位」：兩者都有，放在同一份檔案的不同工作表。選到單位時，勾選要匯出的單位，可按 <span class="ui">全選單位</span>。</p></li>
-<li><b>選擇檔案格式</b><p>Excel、Markdown 或 PDF。</p></li>
-<li><b>設定其他選項（依前面的選擇才會出現）</b><p>「單位檔案方式」：只有選「所選單位」而且格式不是 PDF 時才會出現，可選合併成一份檔案（每個單位一個工作表），或每個單位分開、打包成 ZIP 壓縮檔。「PDF 紙張方向」：選 PDF 時出現，A4 橫式（預設）或直式。</p></li>
-<li><b>按 <span class="ui">產生匯出檔案</span></b><p>Excel 和 Markdown 會直接下載；PDF 會開啟預覽視窗，再用瀏覽器的列印功能或「另存為 PDF」儲存。</p></li>
-</ol>
-<ul>
-<li>經費表會同時列出帳面餘額和可用餘額，Excel 另附「餘額說明」工作表。</li>
-<li>「流用紀錄」包含已流用和規劃中，以狀態欄區分。</li>
-<li>專案清單、補充保費估算、流用科目變更，各自在自己的頁面匯出。</li>
-</ul>
-<div class="callout"><b>匯出的報表不能直接匯回系統</b><p>要新增資料請用匯入範本；要保存或搬移完整資料請用資料庫備份。</p></div>
-</section>
-
-<section id="backup">
-<h2><span class="no">15</span>備份與還原</h2>
-<p>保存完整資料，並在需要時還原。</p>
-<h3>下載備份</h3>
-<p>點左側下方的備份狀態（例如「已備份 今天 09:12」），在「資料與備份」視窗按 <span class="ui">下載資料庫備份</span>，會下載一個 <code>.db</code> 檔，內含所有專案的資料，以及主題、背景圖片等設定。建議定期備份，並在刪除專案、取代預算、還原等重大操作前先備份。</p>
-<h3>還原備份</h3>
-<div class="callout danger"><b>還原會用備份檔完整取代目前所有資料</b><p>操作前請確認選的是正確的備份檔。</p></div>
-<ol class="steps">
-<li><b>點左側下方的備份狀態（例如「已備份 今天 09:12」），在「資料與備份」視窗按 <span class="ui">從檔案還原…</span>，選擇備份檔（<code>.db</code> 或 <code>.sqlite</code>）</b></li>
-<li><b>在確認視窗按「確定」</b></li>
-<li><b>系統檢查備份內容</b><p>如果發現帳務問題（例如核銷超過額度），會在「備份帳務問題」視窗逐項列出。按 <span class="ui">取消</span> 不會變更任何資料；按 <span class="ui">仍要還原</span> 才會繼續。</p></li>
-<li><b>還原完成後，畫面會回到「所有專案」</b></li>
-</ol>
-<p>還原前，系統會把目前的資料另存成 <code>data/經費管理.before-restore.db</code>。萬一選錯備份檔，可以再用 <span class="ui">從檔案還原…</span> 選擇這個檔案救回來。</p>
-<p>系統運作時，不要用其他程式直接修改資料庫檔案。</p>
-</section>
-
-<section id="workflows">
-<h2><span class="no">16</span>常用流程</h2>
-<p>跨好幾個頁面的工作，依以下順序進行。</p>
+<section id="workflows"><h2><span class="no">5</span>常用流程</h2>
 <h3>月底對帳</h3>
 <ol class="steps">
-<li><b>處理待核銷</b><p>到 <span class="ui">專案總覽</span> 的「待核銷」區塊，或 <span class="ui">核銷紀錄</span> 的 <span class="ui">待核銷</span> 分頁，補填缺少的登錄日期或憑證日期。</p></li>
-<li><b>檢查超支</b><p>到 <span class="ui">預算明細</span> 的 <span class="ui">超支</span> 分頁，確認有沒有超支的科目，需要時用經費流用調整。</p></li>
-<li><b>處理規劃中流用</b><p>到 <span class="ui">經費流用</span> 的 <span class="ui">規劃中</span> 分頁，已定案的轉為已流用，不再需要的刪除。</p></li>
-<li><b>產生報表</b><p>到 <span class="ui">匯出資料</span> 產生報表，或用 <span class="ui">Email報表</span> 寄給各單位。</p></li>
-<li><b>按 <span class="ui">下載資料庫備份</span></b></li>
+<li>到「核銷紀錄」的「待核銷」分頁補日期或處理不再核銷的支出。</li>
+<li>到「專案經費」的「超支」分頁檢查科目，到「經費流用」處理尚未定案的規劃。</li>
+<li>到「匯出資料」產生報表，或在「Email報表」寄給單位，最後下載備份。</li>
 </ol>
 <h3>專案結案</h3>
-<p>系統沒有「結案」按鈕。執行迄日過後，專案會自動移到 <span class="ui">已完成</span> 分頁，資料仍然可以查看和修改。建議結案時：</p>
-<ol class="steps">
-<li><b>處理所有 <span class="st st-pending">待核銷</span></b><p>補填缺少的登錄日期或憑證日期，或作廢不會核銷的紀錄。</p></li>
-<li><b>處理所有 <span class="st st-planned">規劃中</span> 流用</b><p>轉為已流用或刪除。</p></li>
-<li><b>視需要把所有流用「鎖定」，防止誤改</b></li>
-<li><b>到 <span class="ui">匯出資料</span> 匯出最終報表留存</b></li>
-<li><b>按 <span class="ui">下載資料庫備份</span></b></li>
-</ol>
-<h3>搬到另一台電腦</h3>
-<ol class="steps">
-<li><b>在舊電腦按 <span class="ui">下載資料庫備份</span></b></li>
-<li><b>把整個免安裝版系統資料夾複製到新電腦，雙擊「啟動經費管理.bat」</b><p>若複製的是原始碼版，新電腦需先安裝 Python。</p></li>
-<li><b>在新電腦按 <span class="ui">從檔案還原…</span>，選擇剛才的備份檔</b></li>
-<li><b>重新輸入寄件密碼</b><p>到 <span class="ui">Email報表</span> → <span class="ui">寄件設定</span> 輸入，因為密碼不會跟著備份移動。</p></li>
-</ol>
+<p>執行迄日過後，專案自動移到「已完成」。補齊或作廢待核銷紀錄、處理規劃中流用、匯出最終報表並下載備份。</p>
+<h3>搬電腦</h3>
+<p>在舊電腦下載資料庫備份；在新電腦啟動系統，從「資料與備份」選「從檔案還原…」。Email 寄件密碼不隨備份移動，需在「Email報表」的「寄件設定」重新輸入。</p>
 </section>
-
-<section id="recovery">
-<h2><span class="no">17</span>出錯補救</h2>
-<p>操作錯誤時的處理方式，以及系統做不到的事。</p>
-<div class="tbl"><table>
-<thead><tr><th>發生什麼事</th><th>怎麼補救</th></tr></thead>
+<section id="backup"><h2><span class="no">6</span>備份與還原</h2>
+<ul class="steps">
+<li>「資料與備份」提供「下載資料庫備份」、自動備份清單，以及「從檔案還原…」。備份檔包含所有專案與設定，建議重大操作前先下載。</li>
+<li>還原會完整取代目前資料；系統先另存 <code>data/經費管理.before-restore.db</code>。如果檢查出帳務問題，會列出內容，只有按「仍要還原」才繼續。</li>
+<li>不要在系統運作時用其他程式直接修改資料庫。刪除核銷前可先備份；刪除紀錄只供查核，無法直接復原。</li>
+</ul>
+</section>
+<section id="messages"><h2><span class="no">7</span>看到這個訊息怎麼辦</h2>
+<h3>「本筆金額超過可登錄額度。」</h3>
+<p>待核銷和規劃流出都可能占用額度。查看表單「本筆最多」及提示的層級，再調整金額或流用。</p>
+<h3>「瀏覽器封鎖了報表預覽，請允許此網站開啟視窗」</h3>
+<p>允許瀏覽器開啟彈出視窗後重試 PDF 匯出。</p>
+<h3>「系統檔案缺少，請重新安裝或聯絡維護人員」</h3>
+<p>檢查安裝資料夾是否完整；重新解壓縮免安裝版，仍有問題時聯絡維護人員。</p>
+<h3>「這筆流用已鎖定，不能編輯或刪除。請先解除鎖定後再試。」</h3>
+<p>這筆流用有鎖頭圖示。到「經費流用」勾選該筆，按「解鎖」，再編輯或刪除。</p>
+<h3>流用科目變更查不到剛建立的流用怎麼辦？</h3>
+<p>只列「已流用」且流用日期在查詢期間內的紀錄。先確認狀態，再檢查起訖日期。</p>
+<h3>匯入時顯示欄位名稱錯誤怎麼辦？</h3>
+<p>匯出報表的欄位可能與匯入格式不同。請到「匯入」下載範本 CSV，照範本欄名整理後重新預覽。</p>
+<h3>「已有帳務紀錄或額度受影響，不能刪除。」</h3>
+<p>預算明細或選項已有核銷、已流用或已鎖定的規劃中流用，或刪除後會使額度不足。按「檢視相關資料」查原因；若只要改名稱，請用「編輯」。</p>
+<h3>Email 看過預覽，收件人卻沒收到怎麼辦？</h3>
+<p>預覽不會寄出。關閉預覽後按「確認寄送」，完成確認，再到「寄送紀錄」看每位收件人的結果。寄送設定可參考 <a href="系統設定%20Gmail%20SMTP%20教學.html">系統設定 Gmail SMTP 教學</a>。</p>
+<h3>填錯了怎麼補救</h3>
+<div class="tbl"><table><thead><tr><th>發生什麼事</th><th>怎麼補救</th></tr></thead>
 <tbody>
-<tr><td>匯入錯了</td><td>系統<span class="key">沒有撤銷匯入</span>的功能。匯入前有備份的話，用 <span class="ui">從檔案還原…</span> 還原。沒有備份時，到清單中找出這些資料逐一刪除或修改。預算如果還沒有核銷和流用，可以用「取代本專案全部預算」重新匯入正確的檔案。</td></tr>
-<tr><td>核銷的單位、科目或金額填錯</td><td>在 <span class="ui">核銷紀錄</span> 該列按 <span class="ui">編輯</span> 修改。</td></tr>
-<tr><td>登錄日期填錯</td><td>開啟批次面板，按 <span class="ui">編輯批次</span> 修改。整批明細會一起變更。</td></tr>
-<tr><td>明細放錯批次</td><td>明細<span class="key">不能移到其他批次</span>。請刪除後，在正確的批次重新新增。</td></tr>
-<tr><td>不小心作廢</td><td>到 <span class="ui">作廢</span> 分頁勾選，按 <span class="ui">復原</span>。</td></tr>
-<tr><td>刪錯核銷</td><td>刪除<span class="key">無法復原</span>。從 <span class="ui">其他功能</span> 按 <span class="ui">刪除紀錄</span> 查看原本的內容，再重新新增；或還原刪除前的備份。</td></tr>
-<tr><td>已流用的內容填錯</td><td>按 <span class="ui">編輯</span> 修改。已鎖定的話，先 <span class="ui">解鎖</span>。</td></tr>
-<tr><td>選項名稱打錯</td><td>到 <span class="ui">選項資料</span> 按 <span class="ui">編輯</span> 改名，相關資料會一起更新。</td></tr>
-<tr><td>還原時選錯備份檔</td><td>用 <span class="ui">從檔案還原…</span> 選擇 <code>data/經費管理.before-restore.db</code>。</td></tr>
-<tr><td>Email 寄錯人或寄錯內容</td><td>已寄出的郵件<span class="key">無法收回</span>，請另行聯絡收件人。</td></tr>
+<tr><td>匯入錯了</td><td>系統沒有撤銷匯入。若匯入前有備份，按「從檔案還原…」；否則到清單逐筆修改或刪除。預算還沒有核銷和流用時，可重新以「取代本專案全部預算」匯入。</td></tr>
+<tr><td>核銷的單位、科目或金額填錯</td><td>到「核銷紀錄」該列按「編輯」。</td></tr>
+<tr><td>登錄日期填錯</td><td>開啟批次面板，按「編輯批次」；整批明細會一起變更。</td></tr>
+<tr><td>明細放錯批次</td><td>明細不能移到其他批次；刪除後在正確批次重建。</td></tr>
+<tr><td>不小心作廢</td><td>到「作廢」分頁勾選，按「復原」。</td></tr>
+<tr><td>刪錯核銷</td><td>刪除不能直接復原；到「其他功能」→「刪除紀錄」查原內容並重建，或還原備份。</td></tr>
+<tr><td>已流用的內容填錯</td><td>按「編輯」修改；若已鎖定，先「解鎖」。</td></tr>
+<tr><td>選項名稱打錯</td><td>到「選項資料」按「編輯」改名，相關資料會一起更新。</td></tr>
+<tr><td>還原時選錯備份檔</td><td>用「從檔案還原…」選擇 <code>data/經費管理.before-restore.db</code>。</td></tr>
+<tr><td>Email 寄錯人或內容</td><td>已寄出的郵件無法收回，請另行聯絡收件人。</td></tr>
 </tbody></table></div>
 <h3>系統做不到的事</h3>
-<ul>
-<li>撤銷匯入</li>
-<li>把核銷明細移到其他批次</li>
-<li>救回已刪除的核銷或專案（只能從備份還原）</li>
-<li>收回已寄出的郵件</li>
-<li>自動定期寄送 Email</li>
-<li>依日期範圍匯出核銷紀錄</li>
-<li>手動結案或封存專案</li>
-<li>多人同時使用，或從其他電腦連線使用</li>
+<ul class="steps">
+<li>撤銷匯入。</li>
+<li>把核銷明細移到其他批次。</li>
+<li>直接救回已刪除的核銷或專案；只能還原備份。</li>
+<li>收回已寄出的郵件。</li>
+<li>自動定期寄送 Email。</li>
+<li>依日期範圍匯出核銷紀錄。</li>
+<li>手動結案或封存專案。</li>
+<li>多人同時使用，或從其他電腦連線使用。</li>
 </ul>
-</section>
-
-<section id="interface">
-<h2><span class="no">18</span>表單與畫面操作</h2>
-<p>常用的快捷操作與畫面設定。</p>
-<h3>表單</h3>
-<div class="tbl"><table>
-<thead><tr><th>操作</th><th>說明</th></tr></thead>
-<tbody>
-<tr><td><kbd>Ctrl</kbd> + <kbd>S</kbd></td><td>儲存表單。</td></tr>
-<tr><td><kbd>Esc</kbd> 或「關閉表單」</td><td>關閉表單；有未儲存的內容時，會先詢問。點擊表單外面不會關閉表單。</td></tr>
-<tr><td>儲存表單</td><td>新增核銷明細、預算、流用、選項及 Email 收件人成功後會保留表單，清空逐筆欄位，可直接連續新增；關閉核銷明細表單後開啟批次面板。編輯成功後關閉；儲存失敗時保留已填資料。</td></tr>
-</tbody></table></div>
-<ul>
-<li>欄位會標示「必填」或「選填」。</li>
-<li>有選項的欄位可以直接打字篩選，也可以展開清單選取；必須選中清單裡的項目才能儲存。需要先選前一欄時，欄位下方會提示。</li>
-<li>日期使用西元年，格式是「年/月/日」，例如 2026/03/01。金額輸入時會自動加上千分位逗號，以新臺幣整數元儲存。</li>
-</ul>
-<h3>表格</h3>
-<ul>
-<li>一般列表可選每頁顯示 50、100 筆或全部，預設 50 筆；頁面以瀏覽器捲軸往下捲，表頭與頁首工具列保持可見。</li>
-<li>點欄位標題可以排序（預算明細表除外）。</li>
-<li>按表格上方 <span class="ui">其他功能</span> 中的「欄位對齊」，可把各欄設為靠左、置中、靠右或「依資料類型」。設定只套用在這張表。</li>
-<li>勾選每列第一欄可以選取資料；勾選標題列的核取方塊會選取這一頁的全部資料。</li>
-</ul>
-<h3>外觀設定</h3>
-<ul>
-<li><strong>主題：</strong>頂端 <span class="ui">主題</span> 選單可切換淺色、深色或自訂顏色。自訂顏色時，系統會提示文字是否清楚易讀。</li>
-<li><strong>背景圖片：</strong>開啟 <span class="ui">主題</span> 選單，選 <span class="ui">背景</span>，再選 <span class="ui">上傳背景</span> 或 <span class="ui">移除背景</span>。</li>
-<li><strong>左上角圖示：</strong>點選左上角的圖示，可改用 Emoji 或上傳圖片。</li>
-</ul>
-</section>
-
-<section id="faq">
-<h2><span class="no">19</span>常見問題</h2>
-<p>依畫面現象查找原因和解法。</p>
-<details class="faq"><summary>核銷時顯示超過上限，不能儲存？</summary><div><dl>
-<dt>原因</dt><dd>待核銷也會占用額度；規劃中流用的圈存也會減少可用餘額。</dd>
-<dt>解法</dt><dd>看訊息指出是哪一項超過。可以先用經費流用把錢挪進來，或檢查有沒有不再需要的規劃中流用或待核銷紀錄可以刪除。</dd>
-</dl></div></details>
-<details class="faq"><summary>流用紀錄沒有編輯按鈕，或刪不掉？</summary><div><dl>
-<dt>原因</dt><dd>這筆流用已鎖定（列上顯示鎖頭圖示 🔒）。</dd>
-<dt>解法</dt><dd>勾選後按 <span class="ui">解鎖</span>，確認後就能編輯或刪除。</dd>
-</dl></div></details>
-<details class="faq"><summary>流用科目變更查不到剛建立的流用？</summary><div><dl>
-<dt>原因</dt><dd>這筆流用還是規劃中，或流用日期不在查詢期間內。</dd>
-<dt>解法</dt><dd>確認已轉為已流用，並檢查查詢的起訖日期。</dd>
-</dl></div></details>
-<details class="faq"><summary>匯入時顯示欄位名稱錯誤？</summary><div><dl>
-<dt>原因</dt><dd>檔案的欄位名稱和範本不同。最常見的情況是直接拿匯出的報表來匯入。</dd>
-<dt>解法</dt><dd>下載範本 CSV，照範本的欄位名稱整理資料，再重新預覽。</dd>
-</dl></div></details>
-<details class="faq"><summary>刪除預算明細或選項時，出現「無法刪除」？</summary><div><dl>
-<dt>原因</dt><dd>已經有核銷、已流用紀錄或已鎖定的規劃中流用，或刪除後會讓其他額度不足。</dd>
-<dt>解法</dt><dd>按「檢視相關資料」查看原因。核銷和已流用紀錄是帳務資料，不能一起刪除。只是想改名稱時，請用 <span class="ui">編輯</span>。</dd>
-</dl></div></details>
-<details class="faq"><summary>PDF 匯出沒有出現預覽？</summary><div><dl>
-<dt>原因</dt><dd>瀏覽器擋住了彈出視窗；原始碼版也可能還沒安裝 PDF 選用套件。</dd>
-<dt>解法</dt><dd>允許這個網站開啟彈出視窗。原始碼版若還沒安裝套件，依「開始使用」中的說明安裝。</dd>
-</dl></div></details>
-<details class="faq"><summary>Email 看過預覽，收件人卻沒收到？</summary><div><dl>
-<dt>原因</dt><dd>預覽不會寄出郵件。</dd>
-<dt>解法</dt><dd>關閉預覽後按 <span class="ui">確認寄送</span>，在確認視窗按「確定」，再到 <span class="ui">寄送紀錄</span> 查看每位收件人的結果。</dd>
-</dl></div></details>
-</section>
-
-<p class="footer">相關手冊：<a href="系統設定 Gmail SMTP 教學.html">Gmail SMTP 設定教學</a>。本手冊依目前系統功能整理；若畫面因版本更新而不同，請以系統畫面為準。給 AI 工具讀取時，請優先使用 <code>系統操作手冊.md</code>。</p>
-</main>
-</div>
-<script src="assets/manual.js"></script>
-</body>
-</html>
+</section></main></div></body></html>

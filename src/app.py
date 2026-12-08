@@ -809,7 +809,7 @@ def backup_ledger_issues(db):
         for item in items:
             label='／'.join(str(item[k]) for k in ('source','owner','category','subject'))
             if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
-                add('規劃圈存',label,item['reserved_out']-item['company_balance'])
+                add('規劃流出',label,item['reserved_out']-item['company_balance'])
     return issues
 
 
@@ -1131,8 +1131,8 @@ def delete_with_impact(db, project_id, entity, ids):
         if impact['counts']['expenses']:parts.append(f"核銷紀錄 {impact['counts']['expenses']} 筆")
         if impact['counts']['executed_transfers']:parts.append(f"已流用紀錄 {impact['counts']['executed_transfers']} 筆")
         if impact['counts']['locked_plans']:parts.append(f"已鎖定規劃流用 {impact['counts']['locked_plans']} 筆")
-        if impact['cap_blockers']:parts.append('刪除後其他控管組的額度會不夠用')
-        raise ValueError('這些資料仍有核銷或流用在使用，或刪除後會讓其他控管組不夠用，無法刪除：'+'、'.join(parts)+'。請先調整相關資料。')
+        if impact['cap_blockers']:parts.append('刪除後其他同單位同屬性的額度會不夠用')
+        raise ValueError('這些資料仍有核銷或流用在使用，或刪除後會讓其他同單位同屬性不夠用，無法刪除：'+'、'.join(parts)+'。請先調整相關資料。')
     plan_ids=[r['id'] for r in impact['planned_transfers']]
     if plan_ids:
         marks=','.join('?' for _ in plan_ids)
@@ -1485,7 +1485,7 @@ def apply_action(a):
                                        dates_incomplete=not batch or not batch['submitted_date'] or not row['voucher_date'],
                                        detail='這次沒有復原。請調整金額或預算。')
                     item_total=next((x for x in totals(db,pid) if x['id']==item['id']),None)
-                    if item_total and item_total['reserved_out'] and not is_pending_expense({**dict(row),'submitted_date':batch['submitted_date'] if batch else ''}) and item_total['company_balance']-round_amount(row['amount'])<item_total['reserved_out']:raise ValueError(f'科目「{row["subject"]}」的公司帳餘額不足以保留規劃圈存。請先調整規劃流用。')
+                    if item_total and item_total['reserved_out'] and not is_pending_expense({**dict(row),'submitted_date':batch['submitted_date'] if batch else ''}) and item_total['company_balance']-round_amount(row['amount'])<item_total['reserved_out']:raise ValueError(f'科目「{row["subject"]}」的公司帳餘額不足以保留規劃流出。請先調整規劃流用。')
                     db.execute("UPDATE expenses SET voided=0 WHERE id=?",(eid,))
             if ids and voided:
                 marks=','.join('?' for _ in ids);db.execute(f"UPDATE expenses SET voided=1 WHERE project_id=? AND id IN ({marks})",[pid,*ids])
@@ -1551,7 +1551,7 @@ def apply_action(a):
                 def check_subject_reservation():
                     if item_total and item_total['reserved_out'] and effective_date and voucher and effective_date<=date.today().isoformat():
                         prior=round_amount(old['amount']) if old and not old['voided'] and old['budget_item_id']==item['id'] and not is_pending_expense({'submitted_date':effective_date,'voucher_date':old['voucher_date'] or ''}) else 0
-                        if item_total['company_balance']+prior-total<item_total['reserved_out']:raise ValueError(f'科目「{v["subject"]}」的公司帳餘額不足以保留規劃圈存。請先調整規劃流用或金額。')
+                        if item_total['company_balance']+prior-total<item_total['reserved_out']:raise ValueError(f'科目「{v["subject"]}」的公司帳餘額不足以保留規劃流出。請先調整規劃流用或金額。')
                 # #183: a confirmed save that the reservation rule would refuse is refused before asking.
                 if not a.get('clear_batch_date'):check_subject_reservation()
                 if effective_date and voucher and effective_date<=date.today().isoformat():
@@ -1715,7 +1715,7 @@ def apply_action(a):
                     finally:db.execute('RELEASE transfer_bulk_execute_item')
                 if trial_blocked:
                     db.execute('ROLLBACK TO transfer_bulk_execute_check');db.execute('RELEASE transfer_bulk_execute_check')
-                    return {'ok':True,'blocked':group_transfer_blockers(trial_blocked,'先從同控管組其他科目流用進來，或取消勾選相關流用。'),'skipped_count':skipped_count}
+                    return {'ok':True,'blocked':group_transfer_blockers(trial_blocked,'先從同單位同屬性其他科目流用進來，或取消勾選相關流用。'),'skipped_count':skipped_count}
                 details_after={item['id']:item for item in totals(db,pid)}
                 shortfalls=[]
                 source_keys={(item['source'],item['from_owner'],item['from_subject'],item['from_category']) for item in rows}
@@ -1787,7 +1787,7 @@ def apply_action(a):
                             (target_combo in worsened and target_combo!=source_combo)):
                             involved.append(row['id'])
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
-                    reason=(f'{e.label}不夠用，還差 {e.deficit:,} 元。流進這個控管組的錢會收回，但已核銷與待核銷仍會占用額度。' if isinstance(e,LedgerCapError) else str(e))
+                    reason=(f'{e.label}不夠用，還差 {e.deficit:,} 元。流進這組科目的錢會收回，但已核銷與待核銷仍會占用額度。' if isinstance(e,LedgerCapError) else str(e))
                     return {'ok':True,'blocked':group_transfer_blockers([{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}],f'取消勾選部分流用，至少保留 {e.deficit:,} 元在已流用，或先調整核銷。' if isinstance(e,LedgerCapError) else '請先調整相關規劃或核銷。'),'skipped_count':skipped_count}
                 try:
                     validate_reserved_funding(db,pid)
@@ -1798,8 +1798,8 @@ def apply_action(a):
                         if before and after and max(0,before['reserved_out']-before['company_balance'])<max(0,after['reserved_out']-after['company_balance']):
                             involved.append(row['id'])
                     db.execute('ROLLBACK TO transfer_bulk_plan_check');db.execute('RELEASE transfer_bulk_plan_check')
-                    reason=(f'{e.label}不足以保留規劃圈存，還差 {e.deficit:,} 元。' if isinstance(e,LedgerCapError) else str(e))
-                    return {'ok':True,'blocked':group_transfer_blockers([{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}],'請先調整相關規劃圈存。'),'skipped_count':skipped_count}
+                    reason=(f'{e.label}不足以保留規劃流出，還差 {e.deficit:,} 元。' if isinstance(e,LedgerCapError) else str(e))
+                    return {'ok':True,'blocked':group_transfer_blockers([{'id':tid,'reason':reason} for tid in involved] if involved else [{'id':None,'reason':reason}],'請先調整相關規劃流出。'),'skipped_count':skipped_count}
                 overdraws=[]
                 for item in totals(db,pid):
                     before=before_items.get(item['id'])
@@ -1827,7 +1827,7 @@ def apply_action(a):
                 overdraws=transfer_overdraws(db,pid,ids)
                 support_loss=next((item['planned_support_message'] for item in overdraws if item.get('planned_support_message')),None)
                 if support_loss:raise ValueError(support_loss)
-                if any(x.get('reserved_deficit') for x in overdraws):raise ValueError('刪除這些流用會影響其他規劃圈存。請先調整或取消相關規劃。')
+                if any(x.get('reserved_deficit') for x in overdraws):raise ValueError('刪除這些流用會影響其他規劃流出。請先調整或取消相關規劃。')
                 # Check project/source/unit caps before asking the user to confirm
                 # a budget-item overdraw. SAVEPOINT ensures a normal return from
                 # this action cannot accidentally commit the trial deletion.
@@ -2039,7 +2039,7 @@ def apply_action(a):
                 check_expense_room(db,pid,room,owner,source,category,total,dates_incomplete=dates_incomplete,prefix=f'第 {i} 列',
                                    detail='本批資料未匯入。',planned_prefix=f'第 {i} 列：')
                 is_confirmed=bool(submitted and voucher and submitted<=date.today().isoformat())
-                if is_confirmed and item_reserved.get(item['id'],0) and item_room.get(item['id'],0)-total<item_reserved[item['id']]:raise ValueError(f'第 {i} 列會占用科目「{subject}」的規劃圈存。請先調整規劃流用。')
+                if is_confirmed and item_reserved.get(item['id'],0) and item_room.get(item['id'],0)-total<item_reserved[item['id']]:raise ValueError(f'第 {i} 列會占用科目「{subject}」的規劃流出。請先調整規劃流用。')
                 if is_confirmed:item_room[item['id']]=item_room.get(item['id'],0)-total
                 room.take(owner,source,category,total,dates_incomplete)
                 prepared.append((i,description,submitted,voucher,owner,source,subject,category,item['id'],total,str(r.get('note') or ''),payees))
@@ -2079,7 +2079,7 @@ def apply_action(a):
                 if r['from_owner']==r['to_owner'] and r['from_subject']==r['to_subject'] and r['from_category']==r['to_category']:raise ValueError(f'第 {i} 列的流出與流入是同一筆預算明細。本批資料沒有匯入，請修正流入資料。')
                 out=next((x for x in totals(db,pid) if x['source']==r['source'] and x['owner']==r['from_owner'] and x['subject']==r['from_subject'] and x['category']==r['from_category']),None)
                 if not out:raise ValueError(f'第 {i} 列找不到流出預算明細。本批資料沒有匯入，請先建立預算明細。')
-                if amount>round_amount(out['transfer_room']):raise LedgerCapError(f'第 {i} 列科目「{r["from_subject"]}」的科目公司帳餘額',amount-round_amount(out['transfer_room']),'本批資料未匯入。請調整流用金額或規劃圈存。')
+                if amount>round_amount(out['transfer_room']):raise LedgerCapError(f'第 {i} 列科目「{r["from_subject"]}」的科目公司帳餘額',amount-round_amount(out['transfer_room']),'本批資料未匯入。請調整流用金額或規劃流出。')
                 if r['from_owner']!=r['to_owner']:
                     owner_left=ledger_cap_balances(db,pid).get(('owner',r['from_owner']),0)
                     if amount>owner_left:raise LedgerCapError(f'第 {i} 列單位「{r["from_owner"]}」控管額度',amount-owner_left,'本列沒有匯入。')
@@ -2125,7 +2125,7 @@ def validate_import_headers(parsed, file_name, mapping):
         seen_headers.add(header)
         if header not in mapping:
             available='、'.join(mapping.keys())
-            errors.append(f'{file_name}：無法單位、類別、屬性或科目「{header}」，可用欄名：{available}')
+            errors.append(f'{file_name}：看不懂欄名「{header}」，請改用範本的欄名：{available}')
     for row_index,cells in zip(parsed.row_numbers,parsed.row_cells):
         if any(str(value or '').strip() for value in cells[len(headers):]):errors.append(f'{file_name} 第 {row_index} 列：欄位數多於表頭')
     return errors
@@ -2387,7 +2387,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         def owner_subject_available(source,category,g):
             subject_available=g['budget']-g['confirmed']-g['pending']-g['reserved']
             shared=owner_control_available.get((source,category),subject_available)
-            return '與同控管組共用，見小計' if subject_available>shared else subject_available
+            return '共用額度，見小計' if subject_available>shared else subject_available
         if reconciliation:
             owner_keys=sorted(owner_group,key=lambda k:sort_group((k,None)))
             owner_rows=[[k[0],k[1],k[2],g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for k in owner_keys for g in (owner_group[k],)]
@@ -2398,7 +2398,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             def flush_subtotal(key,values):
                 if key is None:return
                 available=values['budget']-values['confirmed']-values['pending']-values['reserved']
-                with_subtotals.append([f'控管組小計（{owner}／{key[0]}／{key[1]}）','','',values['budget'],values['incoming'],values['outgoing'],values['confirmed'],values['pending'],values['budget']-values['confirmed']-values['pending'],available,''])
+                with_subtotals.append([f'小計（{owner}／{key[0]}／{key[1]}）','','',values['budget'],values['incoming'],values['outgoing'],values['confirmed'],values['pending'],values['budget']-values['confirmed']-values['pending'],available,''])
             for index,row in enumerate(owner_rows):
                 key=(row[0],row[1])
                 if current is not None and key!=current:flush_subtotal(current,subtotal);subtotal={}
@@ -2410,7 +2410,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         if has_codes:
             data_index=0
             for row in owner_rows:
-                if not reconciliation and str(row[0]).startswith('控管組小計（'):row.insert(0,'')
+                if not reconciliation and str(row[0]).startswith('小計（'):row.insert(0,'')
                 else:row.insert(0,owner_keys[data_index][3]);data_index+=1
         owner_sums={k:sum(g[k] for g in owner_group.values()) for k in ('budget','incoming','outgoing','confirmed','pending','reserved')}
         owner_cross_reserved=sum(round_amount(t.get('amount') or 0) for t in transfers if t.get('status')=='planned' and t.get('from_owner')==owner and t.get('to_owner')!=owner and t.get('from_budget_item_id') and round_amount(t.get('amount') or 0)>0)
@@ -2436,7 +2436,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         add(f'{owner[:20]}_流用紀錄',owner_transfer_headers,owner_transfer_rows)
     if include_overall or selected_owners:
         if reconciliation:add('餘額說明',['名詞','說明'],[['對帳餘額','流用後預算扣除已核銷後的金額。']])
-        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額。'],['科目公司帳餘額','流用後預算扣除已核銷，不扣待核銷。流用流出依此金額扣除該科目其他規劃圈存。'],['控管組共用可用','控管組預算扣除已核銷、待核銷及規劃圈存後的共用額度。科目列可用金額高於控管組共用額度時，請看控管組小計。']])
+        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額。'],['科目公司帳餘額','流用後預算扣除已核銷，不扣待核銷。流用流出依此金額扣除該科目其他規劃流出。'],['共用可用','同單位同屬性預算扣除已核銷、待核銷及規劃流出後的共用額度。科目列可用金額高於共用額度時，請看小計列。']])
     return project,result
 
 
@@ -2602,7 +2602,7 @@ def load_monthly_template():
 
 def email_summary_html(report, included_units=None, show_unit_rows=False, unit_only=None):
     p=report['project'];unit_rows=''
-    balance_note='<p class="balance-note">帳面餘額：流用後預算扣除已核銷與待核銷。單位可用額度：帳面餘額再扣除跨單位規劃圈存。控管組內的核銷與流用仍受該組共用額度限制。</p>'
+    balance_note='<p class="balance-note">帳面餘額：流用後預算扣除已核銷與待核銷。單位可用額度：帳面餘額再扣除跨單位規劃流出。同單位同屬性的科目共用額度，核銷與流用都受此限制。</p>'
     if unit_only:
         u=next(x for x in report['units'] if x['name']==unit_only)
         unit_rows=f'<table><tbody><tr><th>單位</th><td>{escape(u["name"])}</td></tr><tr><th>流用後預算</th><td>{u["budget"]:,}</td></tr><tr><th>已核銷</th><td>{u["confirmed"]:,}</td></tr><tr><th>待核銷</th><td>{u["pending"]:,}</td></tr><tr><th>預估核銷合計</th><td>{u["confirmed"]+u["pending"]:,}</td></tr><tr><th>帳面餘額</th><td>{u["book_balance"]:,}</td></tr><tr><th>可用餘額</th><td>{u["available"]:,}</td></tr></tbody></table>'
@@ -2978,6 +2978,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/budget-panel.css':self.send(200,(STATIC_DIR/'budget-panel.css').read_bytes(),'text/css; charset=utf-8')
         elif path=='/style.css':self.send(200,(STATIC_DIR/'style.css').read_bytes(),'text/css; charset=utf-8')
         elif path=='/app.js':self.send(200,(STATIC_DIR/'app.js').read_bytes(),'application/javascript; charset=utf-8')
+        elif path=='/terms.js':self.send(200,(STATIC_DIR/'terms.js').read_bytes(),'application/javascript; charset=utf-8')
         else:self.send(404,'Not found','text/plain')
     def do_POST(self):
         host=self.headers.get('Host','').lower()
@@ -3113,7 +3114,7 @@ class Handler(BaseHTTPRequestHandler):
                                 subject=str(row.get('subject') or '').strip();note=str(row.get('note') or '')
                                 confirmed=bool(submitted and voucher and submitted<=date.today().isoformat())
                                 company_key=(source,owner,subject,category);company_after=company_room.get(company_key,0)-(total if confirmed else 0)
-                                if confirmed and item_reserved.get(company_key,0)>0 and company_after<item_reserved[company_key]:raise ValueError(f'科目「{subject}」的公司帳餘額不足以保留規劃圈存。請先調整規劃流用。')
+                                if confirmed and item_reserved.get(company_key,0)>0 and company_after<item_reserved[company_key]:raise ValueError(f'科目「{subject}」的公司帳餘額不足以保留規劃流出。請先調整規劃流用。')
                                 room.take(owner,source,category,total,not submitted or not voucher)
                                 if confirmed and company_after<0:company_balance_warnings.append({'file':f['name'],'row':i,'owner':owner,'source':source,'category':category,'subject':subject,'after':company_after})
                                 if confirmed:company_room[company_key]=company_after
@@ -3164,11 +3165,11 @@ class Handler(BaseHTTPRequestHandler):
                                     out=budget_map.get((r['source'],r['from_owner'],r['from_subject'],r['from_category']))
                                     if not out:raise ValueError('找不到流出預算明細')
                                     detail_room=round_amount(out['transfer_room'])
-                                    if amount>detail_room:raise LedgerCapError(f'第 {rownum} 列科目「{r["from_subject"]}」的科目公司帳餘額',amount-detail_room,'本批資料不能匯入。請調整流用金額或規劃圈存。')
+                                    if amount>detail_room:raise LedgerCapError(f'第 {rownum} 列科目「{r["from_subject"]}」的科目公司帳餘額',amount-detail_room,'本批資料不能匯入。請調整流用金額或規劃流出。')
                                     next_available=round_amount(out['available_balance'])-amount
                                     if next_available<0 and next_available<round_amount(out['available_balance']):r['shortfall']=-next_available
                                     from_combo=(r['from_owner'],r['source'],r['from_category']);to_combo=(r['to_owner'],r['source'],r['to_category'])
-                                    if from_combo!=to_combo and amount>combo_room.get(from_combo,0):raise ValueError(f"控管組「{r['from_owner']}／{r['source']}／{r['from_category']}」不夠用，還差 {amount-max(0,combo_room.get(from_combo,0)):,} 元")
+                                    if from_combo!=to_combo and amount>combo_room.get(from_combo,0):raise ValueError(f"同單位同屬性「{r['from_owner']}／{r['source']}／{r['from_category']}」不夠用，還差 {amount-max(0,combo_room.get(from_combo,0)):,} 元")
                                     if r['from_owner']!=r['to_owner']:
                                         left=owner_room.get(r['from_owner'],0)
                                         if amount>left:raise LedgerCapError(f'第 {rownum} 列單位「{r["from_owner"]}」控管額度',amount-left,'本列不能匯入。')

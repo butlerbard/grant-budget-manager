@@ -90,6 +90,8 @@ kbd{display:inline-block;min-width:1.8em;padding:0 .45em;border:1px solid var(--
 .steps>li::before{content:counter(s);position:absolute;left:16px;top:13px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--paper);font-weight:700;font-size:.95rem}
 .steps>li b{display:block}
 .steps>li p{margin:.2rem 0 0;color:var(--muted)}
+.quickshot{margin:.6rem 0 .2rem}
+.quickshot img{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
 /* 公式 */
 .formula{margin:1rem 0;padding:12px 16px;border:1px dashed var(--line);border-radius:var(--radius);background:var(--soft);font-weight:700;letter-spacing:.02em}
 .formula small{display:block;margin-top:2px;font-weight:400;color:var(--muted);letter-spacing:0}

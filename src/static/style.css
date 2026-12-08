@@ -1879,3 +1879,7 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 }
 
 .budget-summary-row{cursor:pointer}.budget-summary-row:hover>td{background:var(--hover-surface)}.budget-summary-total>td{font-weight:700;border-top:2px solid var(--line)}
+.term-trigger{border-bottom:1px dashed currentColor;cursor:pointer;outline-offset:3px}
+.term-trigger:focus-visible{outline:2px solid var(--accent,#3467a3);border-radius:2px}
+.term-help-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-inline-start:4px;padding:0;border:1px dashed currentColor;border-radius:50%;background:var(--paper);color:var(--ink);font-size:12px;line-height:1;vertical-align:middle}
+.term-help-box{position:fixed;z-index:var(--z-dropdown);max-width:min(290px,calc(100vw - 24px));padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);box-shadow:0 8px 24px #0003;font-size:13px;line-height:1.55}

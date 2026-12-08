@@ -21,8 +21,8 @@ def round_amount(x):
 class LedgerCapError(ValueError):
     def __init__(self,label,deficit,detail='',problem='不夠用'):
         self.label=label;self.deficit=round_amount(deficit)
-        if '科目' in label:advice='可先從同控管組的其他科目流用，或調整金額與規劃圈存。'
-        elif '控管組' in label:advice='可先從其他控管組流用進來，或調整金額與規劃圈存。'
+        if '科目' in label:advice='可先從同單位同屬性的其他科目流用，或調整金額與規劃流出。'
+        elif '同單位同屬性' in label:advice='可先從其他單位流用進來，或調整金額與規劃流出。'
         elif '單位' in label:advice='請調整流出單位或金額，以符合單位額度。'
         elif '經費類別' in label:advice='請調整經費類別預算或本次金額。'
         else:advice='請調整專案預算或本次金額。'
@@ -125,8 +125,8 @@ def planned_reservation_message(db,pid,combo,book_balance,reserved,action='核�
         target='／'.join((row['to_owner'] or '單位未指定',row['to_category'] or '屬性未指定',row['to_subject'] or '科目未指定'))
         sources.append(f"{row['from_subject']} → {target} {round_amount(row['amount']):,} 元")
     sources='、'.join(sources)
-    detail=f'規劃圈存共 {reserved:,} 元' + (f'，來源：{sources}。' if sources else '。')
-    return f'控管組「{owner}／{source}／{category}」可用 {max(0,book_balance-reserved):,} 元（預算 {group_budget:,}－已核銷 {confirmed:,}－待核銷 {pending:,}－規劃圈存 {reserved:,}）。{detail}如需動用，請先調整相關規劃。'
+    detail=f'規劃流出共 {reserved:,} 元' + (f'，來源：{sources}。' if sources else '。')
+    return f'同單位同屬性「{owner}／{source}／{category}」可用 {max(0,book_balance-reserved):,} 元（預算 {group_budget:,}－已核銷 {confirmed:,}－待核銷 {pending:,}－規劃流出 {reserved:,}）。{detail}如需動用，請先調整相關規劃。'
 
 
 class ExpenseCapRoom:
@@ -201,7 +201,7 @@ def check_expense_room(db,pid,room,owner,source,category,amount,*,dates_incomple
     checks=(('全專案控管額度',room.project),
             (f'經費類別「{source}」控管額度',room.source.get(source,0)),
             (f'單位「{owner}」控管額度',room.owner_after(owner,amount,dates_incomplete)+amount),
-            (f'控管組「{owner}／{source}／{category}」',room.combo_after(combo,amount,dates_incomplete)+amount))
+            (f'同單位同屬性「{owner}／{source}／{category}」',room.combo_after(combo,amount,dates_incomplete)+amount))
     for level,(label,left) in enumerate(checks):
         if amount<=left:continue
         if level==3:
@@ -248,7 +248,7 @@ def ledger_cap_balances(db,pid):
 def validate_reserved_funding(db,pid):
     for item in totals(db,pid):
         if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
-            raise LedgerCapError(f'科目「{item["subject"]}」的公司帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃圈存')
+            raise LedgerCapError(f'科目「{item["subject"]}」的公司帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃流出')
 
 
 def execution_ratio(spent,budget):
@@ -314,7 +314,7 @@ def check_ledger_caps(db, pid, scope='all', *, owner=None, source=None, category
         level=key[0]
         default={'project':'全專案','source':f'經費類別「{key[1]}」',
                  'owner':f'單位「{key[1]}」',
-                 'combo':f'控管組「{key[1]}／{key[2]}／{key[3]}」'}[level]
+                 'combo':f'同單位同屬性「{key[1]}／{key[2]}／{key[3]}」'}[level]
         label=labels.get(level,default)
         error=LedgerCapError(label,-balance,detail)
         if level=='combo':
