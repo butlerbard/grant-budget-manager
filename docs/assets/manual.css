@@ -33,7 +33,6 @@
 .st-done,.st-executed{color:var(--st-green);background:var(--st-green-bg);border-color:var(--st-green-line)}
 .st-void{color:var(--st-gray);background:var(--st-gray-bg);border-color:var(--st-gray-line)}
 .st-locked{color:var(--st-blue);background:var(--st-blue-bg);border-color:var(--st-blue-line)}
-.key{color:var(--danger);font-weight:700}
 .ai-note{margin:16px 0 0;padding:12px 16px;border:1px solid var(--st-blue-line);border-left:4px solid var(--st-blue);border-radius:0 var(--radius) var(--radius) 0;background:var(--st-blue-bg)}
 .ai-note b{color:var(--st-blue)}
 .ai-note p{margin:.2rem 0;max-width:none}
@@ -45,6 +44,7 @@ html{scroll-behavior:smooth}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.85 "Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif}
 body.manual-article{--bg:#fff;--paper:#fff;--ink:#1F2937;--muted:#4B5563;--line:#DAD3C6;--soft:#FAF8F4;--head:#E8E2D8;--accent:#2F6F62;--accent-soft:#E4F0EC;--warn:#8A5410;--warn-bg:#FFF1E6;--danger:#A8423B;--danger-bg:#FCEDEA;--code:#F1ECE3;--note-bg:#fff8e8;background:#fff;color:var(--ink);color-scheme:light}
+@media screen and (prefers-color-scheme:dark){body.manual-article{--bg:#111827;--paper:#1F2937;--ink:#EDEDED;--muted:#CBD0D6;--line:#4B5563;--soft:#263244;--head:#374151;--accent:#A7F3D0;--accent-soft:#1F3A33;--warn:#FCD34D;--warn-bg:#493D27;--danger:#FCA5A5;--danger-bg:#4B2930;--code:#374151;--note-bg:#493D27;background:var(--bg);color:var(--ink);color-scheme:dark}}
 a{color:var(--accent);text-underline-offset:3px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
 .skip-link{position:absolute;left:16px;top:-60px;z-index:10;padding:8px 14px;background:var(--paper);border:2px solid var(--accent);border-radius:8px}
@@ -66,11 +66,15 @@ header.doc-head{padding-bottom:24px}
 h1{font-size:2rem;line-height:1.35;margin:10px 0 8px}
 .lead{margin:0;color:var(--muted);font-size:1.05rem}
 section{padding-top:8px}
+.chapter{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--line)}
+.chapter h2{display:flex;align-items:center;gap:.75rem;margin:0;font-size:1.55rem;line-height:1.4}
+.chapter-no{display:inline-grid;place-items:center;flex:0 0 2.2rem;width:2.2rem;height:2.2rem;border-radius:50%;background:var(--accent);color:var(--paper);font-size:1rem;font-variant-numeric:tabular-nums}
+.section-intro{margin:.45rem 0 1.7rem;color:var(--muted)}
 h2{font-size:1.45rem;line-height:1.4;margin:3rem 0 1rem;scroll-margin-top:20px}
 h3,h4{scroll-margin-top:20px}
-/* Gmail 教學頁的章節編號：純文字、不畫方塊（操作手冊不使用） */
-h2 .no{margin-right:.5em;color:var(--accent);font-variant-numeric:tabular-nums}
 h3{font-size:1.12rem;margin:2rem 0 .6rem}
+.chapter h3{border-left:4px solid var(--accent);padding-left:.7rem}
+.chapter h3 span{margin-right:.45rem;color:var(--accent);font-variant-numeric:tabular-nums}
 p,li{max-width:46em}
 p{margin:1rem 0 1.3rem}
 ul,ol{padding-left:1.5rem;margin:.6rem 0 1rem}
@@ -80,16 +84,18 @@ strong{font-weight:700}
 code{font-family:Consolas,"Cascadia Mono",monospace;font-size:.92em;background:var(--code);padding:.1em .4em;border-radius:5px}
 kbd{display:inline-block;min-width:1.8em;padding:0 .45em;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--soft);font-family:inherit;font-size:.9em;text-align:center;line-height:1.6}
 .ui{display:inline-block;padding:0 .45em;border:1px solid var(--line);border-radius:6px;background:var(--soft);font-size:.92em;white-space:nowrap}
+.steps{list-style:none;counter-reset:step;padding:0;margin:.8rem 0 1rem}
+.steps[start="3"]{counter-reset:step 2}
+.steps li{counter-increment:step;position:relative;min-height:2.2rem;margin:.55rem 0;padding:.1rem 0 .2rem 2.9rem}
+.steps li::before{content:counter(step);position:absolute;left:0;top:.05rem;display:grid;place-items:center;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:.9rem;font-weight:700}
+.done{margin:.6rem 0 1.1rem;color:var(--accent);font-weight:700}
 /* 提示框：以文字標籤標示類型，不只靠顏色 */
 .callout{margin:1.2rem 0;padding:12px 16px;border-left:3px solid var(--note-line);background:var(--note-bg)}
 .callout>b:first-child{display:block;margin-bottom:2px}
 .callout p{margin:.3rem 0}
-.callout.warn{border-left-color:var(--warn);background:var(--warn-bg)}
-.callout.warn>b:first-child{color:var(--warn)}
-.callout.danger{border-left-color:var(--danger);background:var(--danger-bg)}
-.callout.danger>b:first-child{color:var(--danger)}
-.quickshot{margin:.6rem 0 .2rem}
-.quickshot img{display:block;width:100%;height:auto;border:1px solid var(--line);background:var(--paper)}
+.quickshot{margin:.7rem 0 1.4rem}
+.quickshot img{display:block;max-width:100%;height:auto;border:1px solid var(--line);background:var(--paper)}
+.quickshot figcaption{margin-top:.35rem;color:var(--muted);font-size:var(--fs-sm)}
 /* 公式 */
 .formula{margin:1rem 0;padding:12px 16px;border:1px dashed var(--line);border-radius:var(--radius);background:var(--soft);font-weight:700;letter-spacing:.02em}
 .formula small{display:block;margin-top:2px;font-weight:400;color:var(--muted);letter-spacing:0}
@@ -118,21 +124,12 @@ details{margin:1rem 0;border:1px solid var(--line);border-radius:var(--radius);b
 details>summary{cursor:pointer;padding:10px 16px;font-weight:700}
 details>div{padding:0 16px 12px}
 
-/* 共用摘要與 Gmail 教學元件 */
-.summary{display:grid;gap:4px;margin:20px 0 6px;padding:14px 18px;border:1px solid var(--line);border-radius:var(--radius);background:var(--soft)}
-.summary p{margin:0;max-width:none}
-.summary b{color:var(--accent)}
-.roadmap{list-style:none;counter-reset:r;margin:22px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.roadmap li{counter-increment:r;max-width:none;margin:0}
+/* Email 設定的四步驟導覽 */
+.roadmap{margin:1rem 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .roadmap a{display:block;height:100%;padding:10px 12px;border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:8px;background:var(--soft);color:var(--ink);text-decoration:none;line-height:1.45}
-.roadmap a::before{content:"步驟 " counter(r);display:block;color:var(--accent);font-size:var(--fs-sm);font-weight:700}
+.roadmap a span{display:block;color:var(--accent);font-size:var(--fs-sm);font-weight:700}
 .roadmap a:hover{background:var(--accent-soft)}
 .roadmap small{display:block;margin-top:2px;color:var(--muted);font-size:var(--fs-sm)}
-.check{display:flex;gap:12px;align-items:flex-start;margin:1.2rem 0;padding:12px 16px;border:2px solid var(--line);border-radius:var(--radius);cursor:pointer}
-.check input{flex:0 0 auto;width:20px;height:20px;margin:4px 0 0;accent-color:var(--accent);cursor:pointer}
-.check b,.check-body,.check-body>span{display:block}
-.check-body>span{color:var(--muted)}
-.check:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
 .val{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .copy{min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font:inherit;font-size:var(--fs-sm);cursor:pointer}
 .copy:hover{border-color:var(--accent);color:var(--accent)}
@@ -142,7 +139,6 @@ details>div{padding:0 16px 12px}
 .faq dl{margin:0}
 .faq dt{margin-top:.6rem;color:var(--muted);font-size:var(--fs-sm);font-weight:700}
 .faq dd{margin:0}
-.progress-note{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:2rem;padding:12px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--soft);font-size:var(--fs-sm)}
 .footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-sm)}
 @media (max-width:860px){
   .layout{grid-template-columns:1fr;gap:12px;padding:12px 16px 40px}
@@ -159,10 +155,10 @@ details>div{padding:0 16px 12px}
   @page{size:A4;margin:16mm}
   body{background:#fff;color:#111;font-size:11pt}
   .layout{display:block;max-width:none;padding:0}
-  .toc,.skip-link,.copy,.progress-note{display:none}
+  .toc,.skip-link,.copy{display:none}
   main{border:0;padding:0}
   h2,h3{break-after:avoid}
-  .callout,.tbl,.pair>div,.axis,.check,.faq,.summary{break-inside:avoid}
+  .callout,.tbl,.pair>div,.axis,.faq{break-inside:avoid}
   a{color:inherit;text-decoration:none}
   details>div{display:block}
 }

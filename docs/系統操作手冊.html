@@ -1,149 +1,208 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>經費管理系統操作手冊</title><link rel="stylesheet" href="assets/manual.css"><script src="assets/manual.js" defer></script></head><body class="manual-article">
-<a class="skip-link" href="#main">跳到主要內容</a><div class="layout">
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="經費管理系統操作手冊：第一次使用、日常核銷、流用、Email 寄送與備份。">
+<title>經費管理系統操作手冊</title>
+<link rel="stylesheet" href="assets/manual.css">
+<script src="assets/manual.js" defer></script>
+</head>
+<body class="manual-article">
+<a class="skip-link" href="#main">跳到主要內容</a>
+<div class="layout">
 <nav class="toc" aria-label="章節目錄"><span class="toc-title">章節目錄</span><ol>
-<li><a href="#opening">開啟與關閉系統</a></li>
-<li><a href="#first-use">第一次使用：5 步</a></li>
-<li><a href="#daily">日常工作</a></li>
-<li class="toc-sub"><a href="#record-expense">記一筆核銷</a></li>
-<li class="toc-sub"><a href="#month-end">月底補日期</a></li>
-<li class="toc-sub"><a href="#shortage">科目的錢不夠時</a></li>
-<li class="toc-sub"><a href="#planned-transfer">等待核准的流用</a></li>
-<li class="toc-sub"><a href="#email-report">寄報表給單位</a></li>
-<li class="toc-sub"><a href="#close-project">專案結案</a></li>
-<li><a href="#backup">備份與還原</a></li>
-<li><a href="#problems">出問題時</a></li>
-<li class="toc-sub"><a href="#messages">看到這個訊息怎麼辦</a></li>
-<li class="toc-sub"><a href="#faq">常見問題</a></li>
-<li class="toc-sub"><a href="#recovery">填錯了怎麼補救</a></li>
-<li class="toc-sub"><a href="#limits">系統做不到的事</a></li>
-<li><a href="#appendix">附錄</a></li>
+<li><a href="#opening"><span>1</span>開啟與關閉系統</a></li>
+<li><a href="#first-use"><span>2</span>第一次使用：5 步</a></li>
+<li class="toc-sub"><a href="#create-project"><span>2.1</span>建立專案</a></li>
+<li class="toc-sub"><a href="#create-budget"><span>2.2</span>編預算</a></li>
+<li class="toc-sub"><a href="#first-expense"><span>2.3</span>記第一筆核銷</a></li>
+<li class="toc-sub"><a href="#first-balance"><span>2.4</span>查看餘額</a></li>
+<li class="toc-sub"><a href="#first-backup"><span>2.5</span>備份</a></li>
+<li><a href="#daily"><span>3</span>日常工作</a></li>
+<li class="toc-sub"><a href="#record-expense"><span>3.1</span>記一筆核銷</a></li>
+<li class="toc-sub"><a href="#month-end"><span>3.2</span>月底補日期</a></li>
+<li class="toc-sub"><a href="#shortage"><span>3.3</span>科目的錢不夠時</a></li>
+<li class="toc-sub"><a href="#planned-transfer"><span>3.4</span>等待核准的流用</a></li>
+<li class="toc-sub"><a href="#email-report"><span>3.5</span>寄報表給單位</a></li>
+<li class="toc-sub"><a href="#close-project"><span>3.6</span>專案結案</a></li>
+<li><a href="#email"><span>4</span>設定 Email 寄送</a></li>
+<li class="toc-sub"><a href="#email-prepare"><span>4.1</span>開始前準備</a></li>
+<li class="toc-sub"><a href="#email-two-step"><span>4.2</span>開啟兩步驟驗證</a></li>
+<li class="toc-sub"><a href="#email-password"><span>4.3</span>建立應用程式密碼</a></li>
+<li class="toc-sub"><a href="#email-settings"><span>4.4</span>填入寄件設定</a></li>
+<li class="toc-sub"><a href="#email-test"><span>4.5</span>寄送測試信</a></li>
+<li><a href="#backup"><span>5</span>備份與還原</a></li>
+<li><a href="#problems"><span>6</span>出問題時</a></li>
+<li class="toc-sub"><a href="#messages"><span>6.1</span>看到這個訊息怎麼辦</a></li>
+<li class="toc-sub"><a href="#faq"><span>6.2</span>常見問題</a></li>
+<li class="toc-sub"><a href="#recovery"><span>6.3</span>填錯了怎麼補救</a></li>
+<li class="toc-sub"><a href="#limits"><span>6.4</span>系統做不到的事</a></li>
+<li><a href="#appendix"><span>7</span>附錄</a></li>
+<li class="toc-sub"><a href="#glossary"><span>7.1</span>名詞速查</a></li>
+<li class="toc-sub"><a href="#optional-packages"><span>7.2</span>原始碼版選用套件</a></li>
 </ol></nav>
-<main id="main" tabindex="-1"><header class="doc-head"><h1>經費管理系統操作手冊</h1><p class="lead">建立專案 → 編預算 → 記核銷 → 錢不夠時流用 → 寄報表 → 備份</p></header>
-<p>這套系統在本機管理專案經費，並提供預算、核銷、流用、報表和備份。</p>
-<section id="opening"><h2>開啟與關閉系統</h2>
-<ol>
-<li>免安裝版先解壓縮，再雙擊「啟動經費管理.bat」；瀏覽器會自動開啟。</li>
-<li>若 Windows 阻擋下載的壓縮檔，先在檔案總管對壓縮檔按滑鼠右鍵 →「內容」→「一般」→ 勾選「解除封鎖」→「套用」，再重新解壓縮。</li>
-<li>停止時關閉啟動程式的黑色命令視窗；只關閉瀏覽器分頁不會停止程式。</li>
-</ol>
-<p>更新免安裝版時，解壓縮新版並覆蓋原資料夾。新版壓縮檔不含 <code>data</code> 資料夾，覆蓋後原本的資料仍在；更新前仍建議先下載備份。</p>
+<main id="main" tabindex="-1">
+<header class="doc-head"><span class="tag">操作手冊</span><h1>經費管理系統操作手冊</h1>
+<p class="lead">建立專案 → 編預算 → 記核銷 → 錢不夠時流用 → 寄報表 → 備份</p></header>
+<p>這套系統在本機管理專案經費。第一次使用，從第 1 章開始；遇到問題，直接看第 6 章。</p>
+
+<section id="opening" class="chapter"><h2><span class="chapter-no">1</span>開啟與關閉系統</h2>
+<p class="section-intro">第一次啟動、更新或結束使用時看這裡。</p>
+<ol class="steps"><li>先解壓縮免安裝版。</li><li>雙擊 <span class="ui">啟動經費管理.bat</span>。</li><li>使用完畢後，關閉啟動程式的黑色命令視窗。</li></ol>
+<p class="done">✓ 完成：瀏覽器會自動開啟系統；關閉黑色視窗才會停止程式。</p>
+<aside class="callout"><b>Windows 擋住壓縮檔時</b><p>在檔案總管對壓縮檔按右鍵，選 <span class="ui">內容</span> → <span class="ui">一般</span> → <span class="ui">解除封鎖</span> → <span class="ui">套用</span>，再重新解壓縮。</p></aside>
+<aside class="callout"><b>更新前先備份</b><p>下載備份後，解壓縮新版並覆蓋原資料夾。新版壓縮檔不含 data 資料夾，原資料會留在原處。</p></aside>
 </section>
-<section id="first-use"><h2>第一次使用：5 步</h2>
-<ol>
-<li><strong>建立專案。</strong> 到「所有專案」按「＋ 新增專案」，填專案名稱、編號、執行起迄日及經費總額，儲存後按「瀏覽」。<figure class="quickshot"><img src="assets/screens/quickstart-1.png" alt="第一次使用第 1 步畫面" loading="lazy"></figure></li>
-<li><strong>編預算。</strong> 到「專案經費」按「＋ 新增預算」。經費類別、經費屬性已有預設選項；第一次使用的單位和預算科目要自己打字，再點清單裡的「＋ 新增…」。填初始預算後儲存。大量資料可到「匯入資料」下載範本。<figure class="quickshot"><img src="assets/screens/quickstart-2.png" alt="第一次使用第 2 步畫面" loading="lazy"></figure></li>
-<li><strong>記第一筆核銷。</strong> 到「核銷紀錄」按「＋ 新增核銷批次」，填批次說明與登錄日期，再儲存批次。<figure class="quickshot"><img src="assets/screens/quickstart-3.png" alt="第一次使用第 3 步：新增核銷批次" loading="lazy"></figure>系統會開啟「新增核銷項目」；填憑證日期、單位、預算科目和金額後儲存。金額欄下方的「本筆最多可登錄」顯示這筆目前能記的上限；兩個日期沒填齊，或登錄日期還沒到，這筆支出會先列為「待核銷」，仍會占用額度。兩個日期分別是批次的「登錄日期」及明細的「憑證日期」。<figure class="quickshot"><img src="assets/screens/quickstart-4.png" alt="第一次使用第 3 步：新增核銷項目與本筆最多可登錄" loading="lazy"></figure></li>
-<li><strong>查看餘額。</strong> 到「專案經費」切換「預算明細」，看「可用餘額」；這是該預算科目目前還能花的錢，已扣除待核銷及規劃中的流出。實際可登錄金額以核銷表單提示為準。<figure class="quickshot"><img src="assets/screens/quickstart-5.png" alt="第一次使用第 4 步：預算明細的可用餘額" loading="lazy"></figure></li>
-<li><strong>備份。</strong> 點左下角的「已備份 …」或「尚未備份」，在「資料與備份」按「下載資料庫備份」，把下載的檔案存到安全位置。<figure class="quickshot"><img src="assets/screens/quickstart-6.png" alt="第一次使用第 5 步：資料與備份" loading="lazy"></figure></li>
-</ol>
+
+<section id="first-use" class="chapter"><h2><span class="chapter-no">2</span>第一次使用：5 步</h2>
+<p class="section-intro">照順序完成第一個專案、預算、核銷與備份。</p>
+<h3 id="create-project"><span>2.1</span>建立專案</h3>
+<ol class="steps"><li>到 <strong>所有專案</strong> 按 <span class="ui">＋ 新增專案</span>。</li><li>填專案名稱、編號、執行起迄日及經費總額。</li><li>儲存後按 <span class="ui">瀏覽</span>。</li></ol>
+<p class="done">✓ 完成：進入新專案。</p>
+<figure class="quickshot"><img src="assets/screens/quickstart-1.png" width="640" height="216" alt="建立專案的畫面，紅框標示新增入口" loading="lazy"><figcaption>紅框標示新增專案的入口。</figcaption></figure>
+<h3 id="create-budget"><span>2.2</span>編預算</h3>
+<ol class="steps"><li>到 <strong>專案經費</strong> 按 <span class="ui">＋ 新增預算</span>。</li><li>選經費類別與經費屬性。</li><li>輸入單位與預算科目，再從清單點 <span class="ui">＋ 新增…</span>。</li><li>填初始預算並儲存。</li></ol>
+<p class="done">✓ 完成：專案已有可供核銷的預算明細。</p>
+<figure class="quickshot"><img src="assets/screens/quickstart-2.png" width="640" height="330" alt="預算表單，紅框標示單位欄" loading="lazy"><figcaption>紅框標示第一次要新增的單位欄。</figcaption></figure>
+<aside class="callout"><b>要一次匯入多筆？</b><p>到 <strong>匯入資料</strong> 下載預算範本。經費類別與屬性已有預設選項；第一次使用的單位和科目需自己新增。</p></aside>
+<h3 id="first-expense"><span>2.3</span>記第一筆核銷</h3>
+<ol class="steps"><li>到 <strong>核銷紀錄</strong> 按 <span class="ui">＋ 新增核銷批次</span>。</li><li>填批次說明與登錄日期，再儲存批次。</li></ol>
+<figure class="quickshot"><img src="assets/screens/quickstart-3.png" width="640" height="345" alt="新增核銷批次表單，紅框標示登錄日期" loading="lazy"><figcaption>紅框標示批次的登錄日期。</figcaption></figure>
+<ol class="steps" start="3"><li>在開啟的核銷項目表單，填憑證日期、單位、預算科目與金額。</li><li>看金額欄下方的 <span class="ui">本筆最多可登錄</span>，再儲存。</li></ol>
+<p class="done">✓ 完成：第一筆核銷已記入批次。</p>
+<figure class="quickshot"><img src="assets/screens/quickstart-4.png" width="640" height="148" alt="核銷表單，紅框標示本筆最多可登錄" loading="lazy"><figcaption>紅框標示這筆金額目前的登錄上限。</figcaption></figure>
+<aside class="callout"><b>日期沒填齊會怎樣？</b><p>登錄日期在批次，憑證日期在明細。任一日期空白，或登錄日期還沒到，支出會先列為待核銷，仍會占用額度。</p></aside>
+<h3 id="first-balance"><span>2.4</span>查看餘額</h3>
+<ol class="steps"><li>到 <strong>專案經費</strong> 切換 <span class="ui">預算明細</span>。</li><li>找到該科目的 <span class="ui">可用餘額</span> 欄。</li></ol>
+<p class="done">✓ 完成：知道科目目前還能花多少。</p>
+<figure class="quickshot"><img src="assets/screens/quickstart-5.png" width="640" height="278" alt="預算明細，紅框標示可用餘額欄" loading="lazy"><figcaption>紅框標示預算明細的可用餘額。</figcaption></figure>
+<aside class="callout"><b>登錄金額以表單為準</b><p>可用餘額已扣待核銷及規劃中的流出。實際可記金額看核銷表單的 <span class="ui">本筆最多可登錄</span>。</p></aside>
+<h3 id="first-backup"><span>2.5</span>備份</h3>
+<ol class="steps"><li>點左下角的備份狀態，進入 <strong>資料與備份</strong>。</li><li>按 <span class="ui">下載資料庫備份</span>。</li><li>將下載的檔案存到安全位置。</li></ol>
+<p class="done">✓ 完成：手上已有可供還原的備份檔。</p>
+<figure class="quickshot"><img src="assets/screens/quickstart-6.png" width="640" height="218" alt="資料與備份畫面，紅框標示下載備份" loading="lazy"><figcaption>紅框標示下載資料庫備份的按鈕。</figcaption></figure>
 </section>
-<section id="daily"><h2>日常工作</h2>
-<h3 id="record-expense">記一筆核銷</h3>
-<p>到「核銷紀錄」新增批次，再在批次內新增核銷項目。每筆填憑證日期、單位、預算科目和金額；完成一筆後可在同一批次繼續新增。</p>
-<h3 id="month-end">月底補日期</h3>
-<ol>
-<li>到「核銷紀錄」的「待核銷」分頁，找出要補日期的支出。</li>
-<li>在批次面板按「編輯批次」，補上登錄日期；要改單筆憑證日期則編輯那筆核銷。</li>
-<li>對不再核銷的支出按「作廢」，避免繼續占用額度。</li>
-<li>到「專案經費」的「超支」分頁檢查預算科目，再到「經費流用」處理未定案的流用。</li>
-</ol>
-<h3 id="shortage">科目的錢不夠時</h3>
-<p>同一個單位、同一種經費屬性的預算科目共用一筆錢。單一預算科目只有在<strong>共用這筆錢的其他預算科目仍有錢</strong>，而且<strong>要超支的科目沒有規劃中的流出</strong>時，才能先記超支，之後再用流用補平。</p>
-<p>例如 A 單位的補助款業務費中，文具剩 0 元、差旅費剩 5,000 元；文具最多可先超支 5,000 元，之後再把差旅費的錢流用到文具。儲存已核銷支出時，系統會要求確認。專案、經費類別及單位的總額限制仍會檢查。</p>
-<div class="tbl"><table><thead>
-<tr><th>流用狀態</th><th>何時選</th></tr>
-</thead><tbody>
-<tr><td>規劃中</td><td>還在等核准；流出的金額會先保留，不能拿去花。</td></tr>
-<tr><td>已流用</td><td>已核准並正式移動預算，會計入報表。</td></tr>
+
+<section id="daily" class="chapter"><h2><span class="chapter-no">3</span>日常工作</h2>
+<p class="section-intro">記帳、月底整理、流用與寄報表時看這裡。</p>
+<h3 id="record-expense"><span>3.1</span>記一筆核銷</h3>
+<ol class="steps"><li>到 <strong>核銷紀錄</strong> 新增批次，或開啟現有批次。</li><li>在批次中新增核銷項目。</li><li>填憑證日期、單位、科目與金額後儲存。</li></ol>
+<p class="done">✓ 完成：可在同一批次繼續新增下一筆。</p>
+<h3 id="month-end"><span>3.2</span>月底補日期</h3>
+<ol class="steps"><li>到 <strong>核銷紀錄</strong> 的 <span class="ui">待核銷</span> 分頁。</li><li>在批次面板按 <span class="ui">編輯批次</span>，補登錄日期。</li><li>若憑證日期未填，編輯該筆核銷補上。</li><li>不再核銷的支出按 <span class="ui">作廢</span>。</li><li>到 <strong>專案經費</strong> 的 <span class="ui">超支</span> 分頁查看科目。</li></ol>
+<aside class="callout"><b>還有規劃中的流用？</b><p>到 <strong>經費流用</strong> 處理未定案的紀錄。待核銷和規劃中的流出都會先占用額度。</p></aside>
+<h3 id="shortage"><span>3.3</span>科目的錢不夠時</h3>
+<p>同一單位、同一經費屬性的科目共用一筆錢。別的科目仍有錢時，可先記這筆支出，之後再流用補平。</p>
+<div class="example"><b>例子：補助款業務費</b><p>差旅費剩 5,000 元 → 文具最多可先超支 5,000 元。儲存已核銷支出時，系統會要求確認。</p></div>
+<aside class="callout"><b>不能先超支的情況</b><p>要超支的科目有規劃中的流出，或超過共用額度、經費類別、單位或專案總額限制時，系統會擋下。看表單的 <span class="ui">本筆最多可登錄</span> 再調整。</p></aside>
+<div class="tbl"><table><thead><tr><th>流用狀態</th><th>何時選</th></tr></thead><tbody><tr><td>規劃中</td><td>還在等核准；流出的金額會先保留，不能拿去花。</td></tr><tr><td>已流用</td><td>已核准並正式移動預算，會計入報表。</td></tr></tbody></table></div>
+<aside class="callout"><b>流用範圍</b><p>只能在同一經費類別、同一經費屬性之間流用。表單的 <span class="ui">最多可流出</span> 是流出金額的上限。</p></aside>
+<h3 id="planned-transfer"><span>3.4</span>等待核准的流用</h3>
+<ol class="steps"><li>到 <strong>經費流用</strong> 建立跨單位的 <span class="ui">規劃中</span> 流用。</li><li>填齊流出項目、金額及流入項目。</li><li>流入單位記支出時，先將登錄日期或憑證日期留白。</li><li>核准後勾選流用，按 <span class="ui">轉為已流用</span>。</li><li>最後補齊核銷日期。</li></ol>
+<p class="done">✓ 完成：流用正式移動預算，支出可列入正式對帳。</p>
+<aside class="callout"><b>要刪除規劃中流用？</b><p>先調整靠它支應的支出，避免流入端額度不足。</p></aside>
+<h3 id="email-report"><span>3.5</span>寄報表給單位</h3>
+<ol class="steps"><li>到 <strong>匯出資料</strong> 選一般報表或對帳報表，先看內容。</li><li>到 <strong>Email報表</strong> 預覽收件人與內容。</li><li>按 <span class="ui">確認寄送</span>。</li><li>到 <span class="ui">寄送紀錄</span> 查看每位收件人的結果。</li></ol>
+<aside class="callout"><b>第一次寄信？</b><p>先依<a href="#email">第 4 章</a>設定寄件帳戶。預覽不會寄出郵件。</p></aside>
+<h3 id="close-project"><span>3.6</span>專案結案</h3>
+<p>執行迄日過後，專案會自動移到 <span class="ui">已完成</span>。</p>
+<ol class="steps"><li>補齊或作廢待核銷紀錄。</li><li>處理規劃中流用。</li><li>匯出最終報表。</li><li>下載備份。</li></ol>
+</section>
+
+<section id="email" class="chapter"><h2><span class="chapter-no">4</span>設定 Email 寄送</h2>
+<p class="section-intro">第一次用 Gmail 寄報表，或寄件密碼失效時看這裡。</p>
+<p>系統透過 SMTP 郵件服務寄送報表。寄件設定一次後，全系統共用。</p>
+<nav class="roadmap" aria-label="Email 設定流程"><a href="#email-two-step"><span>步驟 1</span>兩步驟驗證<small>Google 帳戶</small></a><a href="#email-password"><span>步驟 2</span>應用程式密碼<small>Google 帳戶</small></a><a href="#email-settings"><span>步驟 3</span>寄件設定<small>經費管理系統</small></a><a href="#email-test"><span>步驟 4</span>測試信<small>經費管理系統</small></a></nav>
+<h3 id="email-prepare"><span>4.1</span>開始前準備</h3>
+<ol class="steps"><li>準備一個可登入、能收信的 Google 帳戶。</li><li>在這台 Windows 電腦啟動經費管理系統。</li><li>原始碼版若略過選用套件，先執行 <code>Install-optional-packages.bat</code> 安裝 Email 的 <code>keyring</code>，再重新啟動。</li></ol>
+<aside class="callout"><b>帳戶與密碼</b><p>建議使用專門寄信用的帳戶。本系統以 SMTP 帳號及密碼登入 Gmail，需使用應用程式密碼，不能填一般登入密碼。公司或學校帳戶須先確認管理政策。</p></aside>
+<aside class="callout"><b>沒有 .venv 資料夾？</b><p>原始碼版先執行 <span class="ui">啟動經費管理.bat</span> 建立環境，關閉系統後再安裝選用套件。免安裝版已內建 PDF 與 Email 元件。</p></aside>
+<h3 id="email-two-step"><span>4.2</span>開啟兩步驟驗證</h3>
+<ol class="steps"><li>開啟 <a href="https://myaccount.google.com/security" target="_blank" rel="noopener">Google 帳戶安全性設定</a>。</li><li>登入要寄信的帳戶，確認右上角帳號。</li><li>在 <strong>如何登入 Google</strong> 選 <span class="ui">兩步驟驗證</span>。</li><li>依 Google 畫面設定第二種登入方式。</li></ol>
+<p class="done">✓ 完成：Google 顯示兩步驟驗證已啟用。</p>
+<aside class="callout"><b>帳戶功能可能受限制</b><p>開啟兩步驟驗證後，部分帳戶仍無法建立應用程式密碼。可參考 <a href="https://support.google.com/mail/answer/185839?hl=zh-Hant" target="_blank" rel="noopener">Google 的設定說明</a>。</p></aside>
+<h3 id="email-password"><span>4.3</span>建立應用程式密碼</h3>
+<ol class="steps"><li>開啟 <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Google 應用程式密碼頁面</a>。</li><li>依畫面要求再次確認身分。</li><li>若有名稱欄，填 <strong>經費管理系統</strong> 等容易辨認的名稱。</li><li>按 <span class="ui">建立</span>。</li><li>立即複製顯示的應用程式密碼。</li></ol>
+<p class="done">✓ 完成：已取得稍後要填入系統的密碼。</p>
+<aside class="callout"><b>保護應用程式密碼</b><p>Google 通常只顯示一次；遺失可撤銷舊密碼再建立。不要貼到聊天、文件或程式碼，也不要交給別人。它通常顯示為 16 個字元，貼到系統時不用手動加空格。詳見 <a href="https://support.google.com/accounts/answer/185833?hl=zh-Hant" target="_blank" rel="noopener">Google 說明</a>。</p></aside>
+<h3 id="email-settings"><span>4.4</span>填入寄件設定</h3>
+<ol class="steps"><li>在系統中開啟任一專案。</li><li>進入 <strong>Email報表</strong>，展開 <span class="ui">寄件設定</span>。</li><li>依下表填入欄位。</li><li>按 <span class="ui">儲存寄件設定</span>。</li></ol>
+<p class="done">✓ 完成：畫面顯示設定已儲存。</p>
+<div class="tbl"><table><thead><tr><th>系統欄位</th><th>請填入</th></tr></thead><tbody>
+<tr><td>SMTP 伺服器</td><td><div class="val"><code>smtp.gmail.com</code><button type="button" class="copy" data-copy="smtp.gmail.com" aria-label="複製 SMTP 伺服器">複製</button></div></td></tr>
+<tr><td>連接埠</td><td><div class="val"><code>587</code><button type="button" class="copy" data-copy="587" aria-label="複製連接埠">複製</button></div></td></tr>
+<tr><td>連線安全方式</td><td>選 <code>STARTTLS（常見連接埠 587）</code></td></tr>
+<tr><td>登入帳號</td><td>完整 Gmail 地址，例如 <code>name@gmail.com</code></td></tr>
+<tr><td>寄件 Email</td><td>同一個完整 Gmail 地址</td></tr>
+<tr><td>寄件者顯示名稱</td><td>收件人看到的名稱，例如經費管理系統</td></tr>
+<tr><td>密碼／應用程式專用密碼</td><td>4.3 建立的應用程式密碼</td></tr>
 </tbody></table></div>
-<aside class="callout"><strong>提醒：</strong> 流用只能在同一經費類別、同一經費屬性之間進行。例如「補助款／業務費」不能流到「自籌款／業務費」或「補助款／人事費」。表單只顯示一個「最多可流出」數字；流出金額不可超過它。</aside>
-<h3 id="planned-transfer">等待核准的流用</h3>
-<ol>
-<li>到「經費流用」建立跨單位「規劃中」流用，填齊流出項目、金額和流入項目。</li>
-<li>流入單位可先登錄支出，但登錄日期或憑證日期先留白；依核銷表單的「本筆最多可登錄」填金額。</li>
-<li>流用核准後，到「經費流用」勾選這筆，按「轉為已流用」。</li>
-<li>再補齊核銷日期，支出才會列入正式對帳。</li>
-</ol>
-<p>若想刪掉這筆規劃中的流用，先調整靠它支應的支出。</p>
-<h3 id="email-report">寄報表給單位</h3>
-<ol>
-<li>到「匯出資料」選擇一般報表或對帳報表，先看報表內容。</li>
-<li>若要寄送，到「Email報表」預覽並確認收件人與內容。</li>
-<li>按「確認寄送」，再到「寄送紀錄」查看每位收件人的結果。</li>
-</ol>
-<h3 id="close-project">專案結案</h3>
-<p>執行迄日過後，專案會自動移到「已完成」。</p>
-<ol>
-<li>補齊或作廢待核銷紀錄。</li>
-<li>處理規劃中流用。</li>
-<li>匯出最終報表。</li>
-<li>下載備份。</li>
-</ol>
+<aside class="callout"><b>不要填一般登入密碼</b><p>Gmail SMTP 預設使用 587 與 STARTTLS；也支援 465 與 SSL/TLS。寄件密碼存在這台 Windows 電腦的安全憑證區，不存進資料庫。搬到其他電腦後須重新輸入。詳見 <a href="https://support.google.com/mail/answer/22370?hl=zh-Hant" target="_blank" rel="noopener">Google SMTP 說明</a>。</p></aside>
+<h3 id="email-test"><span>4.5</span>寄送測試信</h3>
+<ol class="steps"><li>在 <span class="ui">測試信寄給</span> 填你能收信的地址。</li><li>按 <span class="ui">儲存並寄送測試信</span>。</li><li>到收件匣及垃圾郵件資料夾查看。</li></ol>
+<p class="done">✓ 完成：畫面顯示測試成功，且測試信已送達。</p>
+<aside class="callout"><b>這會真的寄信</b><p>先確認地址正確且你有權寄送。若寄送失敗，依<a href="#email-faq">第 6.2 節 Email 寄送</a>排查。</p></aside>
 </section>
-<section id="backup"><h2>備份與還原</h2>
-<p>「資料與備份」提供「下載資料庫備份」、自動備份清單，以及「從檔案還原…」。備份檔包含所有專案與設定；重大操作前建議先下載。還原會完整取代目前資料，系統會先在程式資料夾內的 <code>data</code> 資料夾存一份「經費管理.before-restore.db」。若檢查出帳務問題，系統會列出內容，只有按「仍要還原」才繼續。</p>
-<p>搬到新電腦時，先在舊電腦下載備份，再到新電腦的「資料與備份」選「從檔案還原…」。Email 寄件密碼不隨備份移動，需在「Email報表」→「寄件設定」重新輸入。系統運作時不要用其他程式直接修改資料庫。</p>
+
+<section id="backup" class="chapter"><h2><span class="chapter-no">5</span>備份與還原</h2>
+<p class="section-intro">重大操作前、換電腦或需要救回資料時看這裡。</p>
+<ol class="steps"><li>進入 <strong>資料與備份</strong>。</li><li>按 <span class="ui">下載資料庫備份</span>。</li><li>將檔案存到安全位置。</li></ol>
+<p class="done">✓ 完成：備份檔含所有專案與設定。</p>
+<aside class="callout"><b>還原會取代目前資料</b><p>在 <strong>資料與備份</strong> 選 <span class="ui">從檔案還原…</span>。系統會先在 data 資料夾存一份經費管理.before-restore.db；若列出帳務問題，只有按 <span class="ui">仍要還原</span> 才會繼續。</p></aside>
+<aside class="callout"><b>搬到新電腦</b><p>先從舊電腦下載備份，再到新電腦還原。Email 寄件密碼不隨備份移動，需在 <strong>Email報表</strong> → <span class="ui">寄件設定</span> 重新輸入。系統運作時不要用其他程式修改資料庫。</p></aside>
 </section>
-<section id="problems"><h2>出問題時</h2>
-<h3 id="messages">看到這個訊息怎麼辦</h3>
-<h4>「本筆金額超過可登錄額度。」</h4>
-<p>待核銷和規劃中的流出都可能占用額度。查看表單「本筆最多可登錄」及提示的層級，再調整金額或流用。</p>
-<h4>「瀏覽器封鎖了報表預覽，請允許此網站開啟視窗」</h4>
-<p>允許瀏覽器開啟彈出視窗後重試 PDF 匯出。</p>
-<h4>「系統檔案缺少，請重新安裝或聯絡維護人員」</h4>
-<p>檢查安裝資料夾是否完整；重新解壓縮免安裝版，仍有問題時聯絡維護人員。</p>
-<h4>「這筆流用已鎖定，不能編輯或刪除。請先解除鎖定後再試。」</h4>
-<p>已鎖定表示這筆流用暫時不能編輯或刪除。到「經費流用」勾選該筆，按「解鎖」，再編輯或刪除。</p>
-<h4>「已有帳務紀錄或額度受影響，不能刪除。」</h4>
-<p>預算明細或選項已有核銷、已流用或已鎖定的規劃中流用，或刪除後會使額度不足。按「檢視相關資料」查原因；若只要改名稱，請用「編輯」。</p>
-<h3 id="faq">常見問題</h3>
-<h4>「經費流用變更」查不到剛建立的流用？</h4>
-<p>只列「已流用」且流用日期在查詢期間內的紀錄。先確認狀態，再檢查起訖日期。</p>
-<h4>匯入時顯示欄位名稱錯誤？</h4>
-<p>匯出報表的欄位可能與匯入格式不同。請到「匯入資料」下載範本 CSV，照範本欄名整理後重新預覽。</p>
-<h4>Email 看過預覽，收件人卻沒收到？</h4>
-<p>預覽不會寄出。關閉預覽後按「確認寄送」，完成確認，再到「寄送紀錄」看每位收件人的結果。寄件設定可參考 <a href="系統設定%20Gmail%20SMTP%20教學.html">系統設定 Gmail SMTP 教學</a>。</p>
-<h3 id="recovery">填錯了怎麼補救</h3>
-<div class="tbl"><table><thead>
-<tr><th>發生什麼事</th><th>怎麼補救</th></tr>
-</thead><tbody>
-<tr><td>匯入錯了</td><td>系統沒有撤銷匯入。若匯入前有備份，按「從檔案還原…」；否則到清單逐筆修改或刪除。預算尚無核銷和流用時，可重新以「取代本專案全部預算」匯入。</td></tr>
-<tr><td>核銷的單位、預算科目或金額填錯</td><td>到「核銷紀錄」該列按「編輯」。</td></tr>
-<tr><td>登錄日期填錯</td><td>開啟批次面板，按「編輯批次」；整批明細會一起變更。</td></tr>
-<tr><td>明細放錯批次</td><td>明細不能移到其他批次；刪除後在正確批次重建。</td></tr>
-<tr><td>不小心作廢</td><td>到「作廢」分頁勾選，按「復原」。</td></tr>
-<tr><td>刪錯核銷</td><td>刪除不能直接復原；到「核銷紀錄 → 其他功能 → 刪除紀錄」查原內容並重建，或還原備份。</td></tr>
-<tr><td>已流用的內容填錯</td><td>按「編輯」修改；若已鎖定，先「解鎖」。</td></tr>
-<tr><td>選項名稱打錯</td><td>到「選項資料」按「編輯」改名，相關資料會一起更新。</td></tr>
-<tr><td>還原時選錯備份檔</td><td>用「從檔案還原…」選擇程式資料夾內 <code>data</code> 資料夾裡的「經費管理.before-restore.db」。</td></tr>
-<tr><td>Email 寄錯人或內容</td><td>已寄出的郵件無法收回，請另行聯絡收件人。</td></tr>
+
+<section id="problems" class="chapter"><h2><span class="chapter-no">6</span>出問題時</h2>
+<p class="section-intro">依畫面訊息或遇到的情況找處理方式。</p>
+<h3 id="messages"><span>6.1</span>看到這個訊息怎麼辦</h3>
+<div class="tbl"><table><thead><tr><th>畫面訊息</th><th>怎麼處理</th></tr></thead><tbody>
+<tr><td>本筆金額超過可登錄額度。</td><td>看核銷表單的 <span class="ui">本筆最多可登錄</span>；調整金額或流用。待核銷與規劃中的流出也會占額度。</td></tr>
+<tr><td>瀏覽器封鎖了報表預覽，請允許此網站開啟視窗</td><td>允許彈出視窗，再重試 PDF 匯出。</td></tr>
+<tr><td>系統檔案缺少，請重新安裝或聯絡維護人員</td><td>檢查安裝資料夾；重新解壓縮，仍有問題時聯絡維護人員。</td></tr>
+<tr><td>這筆流用已鎖定，不能編輯或刪除。請先解除鎖定後再試。</td><td>到 <strong>經費流用</strong> 勾選該筆，按 <span class="ui">解鎖</span> 後再處理。</td></tr>
+<tr><td>已有帳務紀錄或額度受影響，不能刪除。</td><td>按 <span class="ui">檢視相關資料</span> 找原因；若只需改名，按 <span class="ui">編輯</span>。</td></tr>
 </tbody></table></div>
-<h3 id="limits">系統做不到的事</h3>
-<ul>
-<li>撤銷匯入。</li>
-<li>把核銷明細移到其他批次。</li>
-<li>直接救回已刪除的核銷或專案；只能還原備份。</li>
-<li>收回已寄出的郵件。</li>
-<li>自動定期寄送 Email。</li>
-<li>依日期範圍匯出核銷紀錄。</li>
-<li>手動結案或封存專案。</li>
-<li>多人同時使用，或從其他電腦連線使用。</li>
-</ul>
+<h3 id="faq"><span>6.2</span>常見問題</h3>
+<details class="faq"><summary>經費流用變更查不到剛建立的流用？</summary><div>這份報表只列已流用且流用日期在查詢期間內的紀錄。先確認狀態與起訖日期。</div></details>
+<details class="faq"><summary>匯入時顯示欄位名稱錯誤？</summary><div>到 <strong>匯入資料</strong> 下載範本 CSV，照範本欄名整理後重新預覽。匯出報表的欄位可能不同。</div></details>
+<details class="faq"><summary>Email 預覽過，收件人卻沒收到？</summary><div>預覽不會寄出。關閉預覽後按 <span class="ui">確認寄送</span>，再到 <span class="ui">寄送紀錄</span> 看結果。</div></details>
+<h4 id="email-faq">Email 寄送</h4>
+<details class="faq"><summary>找不到應用程式密碼</summary><div>先確認兩步驟驗證已啟用。只用安全金鑰、受公司或學校管理、加入進階保護專案的帳戶可能沒有此功能；洽管理員確認政策。若無法使用，改用管理者允許且支援 SMTP 帳密驗證的郵件服務。本系統沒有 Google 授權登入。參考 <a href="https://support.google.com/accounts/answer/185833?hl=zh-Hant" target="_blank" rel="noopener">Google 帳戶說明</a>。</div></details>
+<details class="faq"><summary>測試時帳號驗證遭拒或密碼錯誤</summary><div>登入帳號與寄件 Email 都填完整 Gmail 地址。重新建立應用程式密碼，在寄件設定重填並儲存；不要填一般登入密碼。</div></details>
+<details class="faq"><summary>系統提示缺少安全憑證套件</summary><div>原始碼版依第 4.1 節安裝 <code>keyring</code>，再重新啟動系統。</div></details>
+<details class="faq"><summary>測試信不在收件匣</summary><div>檢查垃圾郵件與其他分類，再核對 <span class="ui">測試信寄給</span> 的地址。</div></details>
+<details class="faq"><summary>測試時連線失敗或逾時</summary><div>確認 <code>smtp.gmail.com</code>、<code>587</code>、<code>STARTTLS</code>；仍失敗請網路管理者確認連線。</div></details>
+<h3 id="recovery"><span>6.3</span>填錯了怎麼補救</h3>
+<div class="tbl"><table><thead><tr><th>發生什麼事</th><th>怎麼補救</th></tr></thead><tbody>
+<tr><td>匯入錯了</td><td>若匯入前有備份，按 <span class="ui">從檔案還原…</span>；否則逐筆修改或刪除。尚無核銷與流用的預算，可用取代本專案全部預算重新匯入。</td></tr>
+<tr><td>核銷欄位填錯</td><td>到 <strong>核銷紀錄</strong> 該列按 <span class="ui">編輯</span>。</td></tr>
+<tr><td>登錄日期填錯</td><td>開啟批次面板，按 <span class="ui">編輯批次</span>；整批會一起變更。</td></tr>
+<tr><td>明細放錯批次</td><td>刪除明細，再到正確批次重建。</td></tr>
+<tr><td>不小心作廢</td><td>到 <span class="ui">作廢</span> 分頁勾選，按 <span class="ui">復原</span>。</td></tr>
+<tr><td>刪錯核銷</td><td>到 <strong>核銷紀錄</strong> → <span class="ui">其他功能</span> → <span class="ui">刪除紀錄</span> 查原內容並重建，或還原備份。</td></tr>
+<tr><td>已流用內容填錯</td><td>按 <span class="ui">編輯</span>；若已鎖定，先 <span class="ui">解鎖</span>。</td></tr>
+<tr><td>選項名稱打錯</td><td>到 <strong>選項資料</strong> 按 <span class="ui">編輯</span>，相關資料會一起更新。</td></tr>
+<tr><td>還原時選錯檔案</td><td>再次還原 data 資料夾內的經費管理.before-restore.db。</td></tr>
+<tr><td>Email 寄錯人或內容</td><td>郵件無法收回，請另行聯絡收件人。</td></tr>
+</tbody></table></div>
+<h3 id="limits"><span>6.4</span>系統做不到的事</h3>
+<ul><li>撤銷匯入。</li><li>把核銷明細移到其他批次。</li><li>直接救回已刪除的核銷或專案；只能還原備份。</li><li>收回已寄出的郵件，或自動定期寄送 Email。</li><li>依日期範圍匯出核銷紀錄。</li><li>手動結案或封存專案。</li><li>多人同時使用，或從其他電腦連線使用。</li></ul>
 </section>
-<section id="appendix"><h2>附錄</h2>
-<h3>名詞速查</h3>
-<div class="tbl"><table><thead>
-<tr><th>名詞</th><th>說明</th></tr>
-</thead><tbody>
+
+<section id="appendix" class="chapter"><h2><span class="chapter-no">7</span>附錄</h2>
+<p class="section-intro">查名詞意思，或處理原始碼版選用套件。</p>
+<h3 id="glossary"><span>7.1</span>名詞速查</h3>
+<div class="tbl"><table><thead><tr><th>名詞</th><th>說明</th></tr></thead><tbody>
 <tr><td>待核銷</td><td>日期還沒填齊，或登錄日期還沒到的支出。還沒完成核銷，但會先占用額度。</td></tr>
 <tr><td>可用餘額</td><td>這個科目還能花多少：預算扣掉已核銷、待核銷和規劃中的流出。實際上限以表單提示為準。</td></tr>
 <tr><td>規劃中</td><td>還在等核准的流用，錢還沒移動；流出的金額會先保留，不能拿去花。</td></tr>
 <tr><td>真實執行率</td><td>已核銷金額 ÷ 專案經費總額；顯示已完成核銷的使用比例。</td></tr>
 <tr><td>預估執行率</td><td>已核銷與待核銷金額合計 ÷ 專案經費總額；顯示把待核銷算進去後的使用比例。</td></tr>
 </tbody></table></div>
-<h3>原始碼版選用套件</h3>
-<p>免安裝版已內建 PDF 與 Email 元件。原始碼版需要 Python 3.8 以上；若略過選用套件安裝，PDF 匯出或寄送 Email 無法使用時，請重新執行安裝腳本並選擇安裝選用套件。寄件信箱設定另見 <a href="系統設定%20Gmail%20SMTP%20教學.html">系統設定 Gmail SMTP 教學</a>。</p>
+<h3 id="optional-packages"><span>7.2</span>原始碼版選用套件</h3>
+<p>免安裝版已內建 PDF 與 Email 元件。原始碼版需要 Python 3.8 以上；若略過選用套件安裝，PDF 匯出或 Email 寄送無法使用時，重新執行安裝腳本並選擇安裝選用套件。</p>
 </section>
-<footer class="footer"><p><strong>給 AI 工具的說明：</strong> 回答操作問題時優先讀取這份 Markdown 手冊；HTML 版適合直接閱讀，快速上手另附畫面截圖。畫面上的按鈕與欄位名稱以「」標示。</p></footer></main></div></body></html>
+<footer class="footer">完整操作細節另見 <a href="系統操作手冊.md">Markdown 版</a>，供 AI 工具讀取。</footer>
+</main></div>
+</body></html>

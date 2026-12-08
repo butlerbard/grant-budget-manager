@@ -2437,7 +2437,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         add(f'{owner[:20]}_流用紀錄',owner_transfer_headers,owner_transfer_rows)
     if include_overall or selected_owners:
         if reconciliation:add('餘額說明',['名詞','說明'],[['對帳餘額','流用後預算扣除已核銷後的金額。']])
-        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額。'],['對帳餘額','流用後預算扣除已核銷，不扣待核銷。'],['共用可用','同單位同屬性預算扣除已核銷、待核銷及規劃流出後的共用額度。科目列可用金額高於共用額度時，請看小計列。']])
+        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額。'],['對帳餘額','流用後預算扣除已核銷，不扣待核銷。'],['共用可用','同一單位、同一經費屬性的科目合計後，扣掉已核銷、待核銷和規劃流出剩下的錢。個別科目比這個多時，以小計列為準。']])
     return project,result
 
 
@@ -2603,7 +2603,7 @@ def load_monthly_template():
 
 def email_summary_html(report, included_units=None, show_unit_rows=False, unit_only=None):
     p=report['project'];unit_rows=''
-    balance_note='<p class="balance-note">帳面餘額：流用後預算扣除已核銷與待核銷。單位可用額度：帳面餘額再扣除跨單位規劃流出。同單位同屬性的科目共用額度，核銷與流用都受此限制。</p>'
+    balance_note='<p class="balance-note">帳面餘額＝預算扣掉已核銷和待核銷。單位可用額度＝帳面餘額再扣掉流到其他單位、還在規劃中的金額。</p>'
     if unit_only:
         u=next(x for x in report['units'] if x['name']==unit_only)
         unit_rows=f'<table><tbody><tr><th>單位</th><td>{escape(u["name"])}</td></tr><tr><th>流用後預算</th><td>{u["budget"]:,}</td></tr><tr><th>已核銷</th><td>{u["confirmed"]:,}</td></tr><tr><th>待核銷</th><td>{u["pending"]:,}</td></tr><tr><th>預估核銷合計</th><td>{u["confirmed"]+u["pending"]:,}</td></tr><tr><th>帳面餘額</th><td>{u["book_balance"]:,}</td></tr><tr><th>可用餘額</th><td>{u["available"]:,}</td></tr></tbody></table>'

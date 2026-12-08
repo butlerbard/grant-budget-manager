@@ -18,33 +18,22 @@
   document.querySelectorAll('[data-copy]').forEach(function(b){
     b.addEventListener('click',function(){
       var done=function(t){var old=b.textContent;b.textContent=t;setTimeout(function(){b.textContent=old},1400)};
+      var fallback=function(){
+        var input=document.createElement('textarea');
+        input.value=b.dataset.copy;
+        input.setAttribute('readonly','');
+        input.style.position='fixed';
+        input.style.opacity='0';
+        document.body.appendChild(input);
+        input.select();
+        var copied=false;
+        try{copied=document.execCommand('copy')}catch(e){}
+        input.remove();
+        done(copied?'已複製':'請手動複製');
+      };
       if(navigator.clipboard&&navigator.clipboard.writeText){
-        navigator.clipboard.writeText(b.dataset.copy).then(function(){done('已複製')},function(){done('請手動複製')});
-      }else done('請手動複製');
+        navigator.clipboard.writeText(b.dataset.copy).then(function(){done('已複製')},fallback);
+      }else fallback();
     });
   });
-  // 確認點勾選：只記在這台電腦的瀏覽器
-  var KEY=document.title==='Gmail SMTP 設定教學'?'gmailSmtpGuideChecks':'manualChecks:'+location.pathname,
-      boxes=[].slice.call(document.querySelectorAll('[data-check]')),saved={};
-  try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){saved={}}
-  var text=document.getElementById('progressText');
-  if(!boxes.length||!text)return;
-  function update(){
-    var n=boxes.filter(function(b){return b.checked}).length;
-    text.textContent='已完成 '+n+'／'+boxes.length+' 個確認點';
-  }
-  boxes.forEach(function(b){
-    b.checked=!!saved[b.dataset.check];
-    b.addEventListener('change',function(){
-      saved[b.dataset.check]=b.checked;
-      try{localStorage.setItem(KEY,JSON.stringify(saved))}catch(e){}
-      update();
-    });
-  });
-  document.getElementById('resetChecks').addEventListener('click',function(){
-    boxes.forEach(function(b){b.checked=false});saved={};
-    try{localStorage.removeItem(KEY)}catch(e){}
-    update();
-  });
-  update();
 })();
