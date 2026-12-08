@@ -248,7 +248,7 @@ def ledger_cap_balances(db,pid):
 def validate_reserved_funding(db,pid):
     for item in totals(db,pid):
         if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
-            raise LedgerCapError(f'科目「{item["subject"]}」的公司帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃流出')
+            raise LedgerCapError(f'科目「{item["subject"]}」的對帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃流出')
 
 
 def execution_ratio(spent,budget):

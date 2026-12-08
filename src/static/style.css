@@ -649,11 +649,6 @@ select:focus,input:focus,textarea:focus {
 
 .transfer-budget-head-button:hover { filter:brightness(1.08) }
 
-.transfer-limit-warning {
-  background:color-mix(in srgb, var(--red) 13%, var(--paper));
-  border-color:var(--red);
-  color:var(--red)
-}
 
 .modal-close {
   border:0;
@@ -1166,7 +1161,7 @@ html {
 .list-filter-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:0 0 6px;border:0}
 .list-filter-row .status-tabs{display:flex;align-items:center;gap:4px;padding:0;margin:0;border:0}
 .status-tabs button,.workspace-tab{border:1px solid var(--line);border-radius:6px;padding:7px 10px;background:var(--paper);color:var(--ink);font:inherit;font-size:var(--fs-sm);white-space:nowrap;cursor:pointer}
-.status-tabs button:not(:disabled):hover,.workspace-tab:not(:disabled):hover{background:var(--hover-surface)}
+.status-tabs button:not(:disabled):not(.active):hover,.workspace-tab:not(:disabled):not([aria-selected="true"]):hover{background:var(--hover-surface)}
 .status-tabs button.active,.workspace-tab[aria-selected="true"]{background:var(--green);color:var(--primary-ink);font-weight:700}
 .list-filters{display:flex;align-items:center;gap:8px;margin:0;padding:0}
 .list-filters input.search{width:min(230px,30vw);min-width:150px}

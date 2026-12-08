@@ -2,13 +2,17 @@
   // 目錄高亮目前章節
   var links=[].slice.call(document.querySelectorAll('.toc a')),map={};
   links.forEach(function(a){map[a.getAttribute('href').slice(1)]=a});
-  if('IntersectionObserver' in window){
-    var io=new IntersectionObserver(function(es){es.forEach(function(e){
-      if(!e.isIntersecting)return;
+  var headings=[].slice.call(document.querySelectorAll('main section[id],main h3[id]'));
+  if(headings.length){
+    var active=function(){
+      var current=headings[0];
+      headings.forEach(function(heading){if(heading.getBoundingClientRect().top<=window.innerHeight*.28)current=heading});
       links.forEach(function(a){a.removeAttribute('aria-current')});
-      var a=map[e.target.id];if(a)a.setAttribute('aria-current','true');
-    })},{rootMargin:'-15% 0px -75% 0px'});
-    document.querySelectorAll('main section[id]').forEach(function(s){io.observe(s)});
+      if(map[current.id])map[current.id].setAttribute('aria-current','true');
+    };
+    window.addEventListener('scroll',active,{passive:true});
+    window.addEventListener('resize',active);
+    active();
   }
   // 複製按鈕
   document.querySelectorAll('[data-copy]').forEach(function(b){
