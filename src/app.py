@@ -2329,6 +2329,20 @@ def format_display_value(header,value):
     return '' if value is None else str(value)
 
 
+class SheetRows(list):
+    """Sheet rows plus notes printed under the table (bullets), kept out of the data rows."""
+    def __init__(self,rows=(),notes=()):
+        super().__init__(rows);self.notes=list(notes)
+
+
+def sheet_notes(rows):return list(getattr(rows,'notes',()) or ())
+
+
+EXPORT_NOTES_GENERAL=['帳面餘額：流用後預算扣除已核銷與待核銷後的金額。','可用餘額：帳面餘額再扣除規劃中的流出。']
+EXPORT_NOTES_GENERAL_OWNER=EXPORT_NOTES_GENERAL+['小計列的可用餘額：同一單位、同一經費屬性的科目合計後，扣掉已核銷、待核銷和規劃流出剩下的錢。個別科目比這個多時，以小計列為準。']
+EXPORT_NOTES_RECONCILIATION=['對帳餘額：流用後預算扣除已核銷，不扣待核銷。']
+
+
 def make_xlsx(headers, rows):
     return make_xlsx_sheets([('經費明細',headers,rows)])
 
@@ -2360,6 +2374,10 @@ def make_xlsx_sheets(sheets):
                     else:style_attr=' s="5"' if pending_row and ci-1 in money_columns else (' s="4"' if pending_row else (' s="2"' if ci-1 in money_columns else ''))
                     cells.append(f'<c r="{ref}"{style_attr} t="inlineStr"><is><t>{escape(text)}</t></is></c>')
             xml_rows.append(f'<row r="{ri}">{"".join(cells)}</row>')
+        notes=sheet_notes(rows)
+        for offset,note in enumerate(notes,len(all_rows)+2):
+            text=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]','','・'+str(note))
+            xml_rows.append(f'<row r="{offset}"><c r="A{offset}" t="inlineStr"><is><t>{escape(text)}</t></is></c></row>')
         xml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+''.join(xml_rows)+'</sheetData></worksheet>'
         clean.append((name,xml))
     overrides=''.join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' for i in range(1,len(clean)+1))+'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
@@ -2377,13 +2395,13 @@ def make_xlsx_sheets(sheets):
 
 
 def transfer_record_sheet(rows, include_source=True):
-    headers=['流用日期']+(['經費類別'] if include_source else [])+['流出單位','流出經費屬性','流出預算科目','流入單位','流入經費屬性','流入預算科目','流用金額','備註','狀態']
+    headers=['狀態','流用日期']+(['經費類別'] if include_source else [])+['流出單位','流出經費屬性','流出預算科目','流入單位','流入經費屬性','流入預算科目','流用金額','備註']
     ordered=sorted(rows,key=lambda x:(x.get('status')!='executed',x.get('date') or '9999-12-31',x.get('id') or 0))
     values=[]
     for x in ordered:
-        row=[(x.get('date') or '').replace('-','/')]
+        row=['已流用' if x.get('status')=='executed' else '規劃中',(x.get('date') or '').replace('-','/')]
         if include_source:row.append(x.get('source') or '')
-        row.extend([x.get('from_owner') or '',x.get('from_category') or '',x.get('from_subject') or '',x.get('to_owner') or '',x.get('to_category') or '',x.get('to_subject') or '',round_amount(x['amount']) if x.get('amount') is not None else '',x.get('note') or '','已流用' if x.get('status')=='executed' else '規劃中'])
+        row.extend([x.get('from_owner') or '',x.get('from_category') or '',x.get('from_subject') or '',x.get('to_owner') or '',x.get('to_category') or '',x.get('to_subject') or '',round_amount(x['amount']) if x.get('amount') is not None else '',x.get('note') or ''])
         values.append(row)
     return headers,values
 
@@ -2455,30 +2473,40 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             if x['voided']:continue
             k=(x['source'],x.get('category','') or '未分類',x['subject'])+((item_codes.get(x.get('budget_item_id'),'') ,) if has_codes else ());g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
             g['pending' if is_pending_expense(x) else 'confirmed']+=round_amount(x['amount'])
-        if reconciliation:
-            overall_rows=[[k[0],k[1],k[2],g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for k,g in sorted(grouped.items(),key=sort_group)]
-        else:
-            overall_rows=[[k[0],k[1],k[2],g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],g['budget']-g['confirmed']-g['pending']-g['reserved'],execution_percent(g['confirmed']+g['pending'],g['budget'])] for k,g in sorted(grouped.items(),key=sort_group)]
-        if has_codes:
-            for row,k in zip(overall_rows,sorted(grouped,key=lambda k:sort_group((k,None)))):row.insert(0,k[3])
+        def overall_values(g):
+            if reconciliation:return [g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])]
+            return [g['initial'],g['incoming'],g['outgoing'],g['budget'],g['confirmed'],g['pending'],g['budget']-g['confirmed']-g['pending'],g['budget']-g['confirmed']-g['pending']-g['reserved'],execution_percent(g['confirmed']+g['pending'],g['budget'])]
+        def add_values(target,g):
+            for col in ('initial','incoming','outgoing','budget','confirmed','pending','reserved'):target[col]=target.get(col,0)+g[col]
+            return target
+        # #195: group by source and category so attribute / category subtotals sit under their rows; budget codes order rows inside a group.
+        overall_keys=sorted(grouped,key=lambda k:(k[0],k[1],not bool(k[3]),k[3],k[2]) if has_codes else k)
+        overall_rows=[];code_prefix=(lambda value:[value]) if has_codes else (lambda value:[])
+        for index,k in enumerate(overall_keys):
+            g=grouped[k]
+            if index==0 or overall_keys[index-1][0]!=k[0]:source_sum={}
+            if index==0 or overall_keys[index-1][:2]!=k[:2]:category_sum={}
+            overall_rows.append(code_prefix(k[3] if has_codes else '')+[k[0],k[1],k[2]]+overall_values(g))
+            add_values(category_sum,g);add_values(source_sum,g)
+            last=index==len(overall_keys)-1
+            if last or overall_keys[index+1][:2]!=k[:2]:overall_rows.append(code_prefix('')+[k[0],k[1],'屬性小計']+overall_values(category_sum))
+            if last or overall_keys[index+1][0]!=k[0]:overall_rows.append(code_prefix('')+[k[0],'','類別小計']+overall_values(source_sum))
         sums={k:sum(g[k] for g in grouped.values()) for k in ('initial','incoming','outgoing','budget','confirmed','pending','reserved')}
         if reconciliation:
             overall_rows.append(['專案合計','','',sums['initial'],sums['incoming'],sums['outgoing'],sums['budget'],sums['confirmed'],sums['budget']-sums['confirmed'],execution_percent(sums['confirmed'],round_amount(project['total_budget']))])
             headers=['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','對帳餘額','執行率（%）']
-            if has_codes:headers.insert(0,'預算編號');overall_rows[-1].insert(0,'')
-            add('專案經費總表',headers,overall_rows)
         else:
             overall_rows.append(['專案合計','','',sums['initial'],sums['incoming'],sums['outgoing'],sums['budget'],sums['confirmed'],sums['pending'],sums['budget']-sums['confirmed']-sums['pending'],sums['budget']-sums['confirmed']-sums['pending']-sums['reserved'],execution_percent(sums['confirmed']+sums['pending'],round_amount(project['total_budget']))])
             headers=['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）']
-            if has_codes:headers.insert(0,'預算編號');overall_rows[-1].insert(0,'')
-            add('專案經費總表',headers,overall_rows)
+        if has_codes:headers.insert(0,'預算編號');overall_rows[-1].insert(0,'')
+        add('專案經費總表',headers,SheetRows(overall_rows,EXPORT_NOTES_RECONCILIATION if reconciliation else EXPORT_NOTES_GENERAL))
         report_expenses=sorted((x for x in expenses if not reconciliation or (not x['voided'] and not is_pending_expense(x))),key=expense_sort_key)
         expense_headers=['登錄日期','憑證日期','經費類別','單位','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費類別','單位','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註']
         expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in report_expenses]
         add('核銷彙總',expense_headers,expense_rows)
         transfer_rows=[x for x in transfers if not reconciliation or x.get('status')=='executed']
         transfer_headers,transfer_rows=transfer_record_sheet(transfer_rows)
-        if reconciliation:transfer_headers=transfer_headers[:-1];transfer_rows=[row[:-1] for row in transfer_rows]
+        if reconciliation:transfer_headers=transfer_headers[1:];transfer_rows=[row[1:] for row in transfer_rows]
         add('流用紀錄',transfer_headers,transfer_rows)
     for owner in selected_owners:
         owner_b=[x for x in budgets if x['owner']==owner]
@@ -2533,12 +2561,12 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['budget']-owner_sums['confirmed'],execution_percent(owner_sums['confirmed'],owner_sums['budget'])])
             headers=['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','對帳餘額','執行率（%）']
             if has_codes:headers.insert(0,'預算編號');owner_rows[-1].insert(0,'')
-            add(f'{owner[:20]}_經費',headers,owner_rows)
+            add(f'{owner[:20]}_經費',headers,SheetRows(owner_rows,EXPORT_NOTES_RECONCILIATION))
         else:
             owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['pending'],owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending'],owner_available,execution_percent(owner_sums['confirmed']+owner_sums['pending'],owner_sums['budget'])])
             headers=['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','待核銷','帳面餘額','可用餘額','執行率（含待核銷）（%）']
             if has_codes:headers.insert(0,'預算編號');owner_rows[-1].insert(0,'')
-            add(f'{owner[:20]}_經費',headers,owner_rows)
+            add(f'{owner[:20]}_經費',headers,SheetRows(owner_rows,EXPORT_NOTES_GENERAL_OWNER))
         owner_e=sorted((x for x in expenses if x['owner']==owner and (not reconciliation or (not x['voided'] and not is_pending_expense(x)))),key=expense_sort_key)
         owner_expense_headers=['登錄日期','憑證日期','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註']
         owner_expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in owner_e]
@@ -2546,11 +2574,8 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         owner_t=[x for x in transfers if x['from_owner']==owner or x['to_owner']==owner]
         owner_t=[x for x in owner_t if not reconciliation or x.get('status')=='executed']
         owner_transfer_headers,owner_transfer_rows=transfer_record_sheet(owner_t,False)
-        if reconciliation:owner_transfer_headers=owner_transfer_headers[:-1];owner_transfer_rows=[row[:-1] for row in owner_transfer_rows]
+        if reconciliation:owner_transfer_headers=owner_transfer_headers[1:];owner_transfer_rows=[row[1:] for row in owner_transfer_rows]
         add(f'{owner[:20]}_流用紀錄',owner_transfer_headers,owner_transfer_rows)
-    if include_overall or selected_owners:
-        if reconciliation:add('餘額說明',['名詞','說明'],[['對帳餘額','流用後預算扣除已核銷後的金額。']])
-        else:add('餘額說明',['名詞','說明'],[['帳面餘額','流用後預算扣除已核銷與待核銷後的金額。'],['對帳餘額','流用後預算扣除已核銷，不扣待核銷。'],['共用可用','同一單位、同一經費屬性的科目合計後，扣掉已核銷、待核銷和規劃流出剩下的錢。個別科目比這個多時，以小計列為準。']])
     return project,result
 
 
@@ -2633,6 +2658,11 @@ def make_pdf_sheets(sheets,orientation='landscape'):
             ('VALIGN',(0,0),(-1,-1),'MIDDLE'),('LEFTPADDING',(0,0),(-1,-1),5),('RIGHTPADDING',(0,0),(-1,-1),5),
             ('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F4F1EC')])])
         story=[Paragraph(escape(section_name),title_style),table]
+        notes=sheet_notes(rows)
+        if notes:
+            note_style=ParagraphStyle('BudgetNote',fontName=font_name,fontSize=8.5,leading=13,textColor=colors.HexColor('#374151'))
+            story.append(Spacer(1,6))
+            story.extend(Paragraph(escape('・'+str(note)),note_style) for note in notes)
         def footer(canvas,document):
             canvas.saveState();canvas.setFont(font_name,8);canvas.setFillColor(colors.HexColor('#4B5563'))
             canvas.drawRightString(page_size[0]-12*mm,7*mm,f'頁碼 {document.page}')
@@ -2647,6 +2677,8 @@ def sheets_to_markdown(project, sheets, report_type='general'):
     for name,headers,rows in sheets:
         lines.extend([f'## {name}','', '| '+' | '.join(str(x).replace('|','\\|') for x in headers)+' |','| '+' | '.join(['---']*len(headers))+' |'])
         for row in rows:lines.append('| '+' | '.join((format_display_value(headers[i],x) if '執行率' in headers[i] else str(x if x is not None else '')).replace('|','\\|').replace('\n',' ') for i,x in enumerate(row))+' |')
+        notes=sheet_notes(rows)
+        if notes:lines.extend(['']+[f'- {note}' for note in notes])
         lines.append('')
     return '\n'.join(lines)
 
