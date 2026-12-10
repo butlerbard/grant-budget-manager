@@ -1481,7 +1481,7 @@ def apply_action(a):
                     item=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,row['source'],row['owner'],row['subject'],row['category'])).fetchone()
                     if not item:raise ValueError('復原後找不到對應預算明細，未執行變更')
                     room=expense_cap_room(db,pid)
-                    check_expense_room(db,pid,room,row['owner'],row['source'],row['category'],round_amount(row['amount']),
+                    check_expense_room(db,pid,room,row['owner'],row['source'],row['category'],round_amount(row['amount']),subject=row['subject'],
                                        dates_incomplete=not batch or not batch['submitted_date'] or not row['voucher_date'],
                                        detail='這次沒有復原。請調整金額或預算。')
                     item_total=next((x for x in totals(db,pid) if x['id']==item['id']),None)
@@ -1515,7 +1515,7 @@ def apply_action(a):
                 db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,v['source'],v['owner'],v['subject'],v['category']))
                 item=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['owner'],v['subject'],v['category'])).fetchone()
             old=None
-            if v.get('id'): old=db.execute("SELECT e.amount,e.voided,e.owner,e.source,e.category,e.batch_id,e.budget_item_id,e.voucher_date,COALESCE(b.submitted_date,'') submitted_date FROM expenses e LEFT JOIN reimbursement_batches b ON b.id=e.batch_id WHERE e.id=? AND e.project_id=?",(int(v['id']),pid)).fetchone()
+            if v.get('id'): old=db.execute("SELECT e.amount,e.voided,e.owner,e.source,e.subject,e.category,e.batch_id,e.budget_item_id,e.voucher_date,COALESCE(b.submitted_date,'') submitted_date FROM expenses e LEFT JOIN reimbursement_batches b ON b.id=e.batch_id WHERE e.id=? AND e.project_id=?",(int(v['id']),pid)).fetchone()
             if v.get('id') and not old:raise ValueError('此核銷紀錄已不存在或不屬於目前專案')
             new_batch=v.get('new_batch')
             if new_batch is not None and (not isinstance(new_batch,dict) or v.get('batch_id') or old):raise ValueError('新批次資料不可與既有批次或核銷項目編輯一起提交')
@@ -1538,12 +1538,12 @@ def apply_action(a):
             if not old or not old['voided']:
                 room=expense_cap_room(db,pid)
                 old_incomplete=bool(old and (expense_dates_incomplete(dict(old)) or a.get('clear_batch_date') and old['batch_id']==batch_id))
-                if old:room.release(old['owner'],old['source'],old['category'],round_amount(old['amount']),old_incomplete)
+                if old:room.release(old['owner'],old['source'],old['category'],round_amount(old['amount']),old_incomplete,subject=old['subject'])
                 new_incomplete=bool(a.get('clear_batch_date') or not effective_date or not voucher)
-                try:check_expense_room(db,pid,room,v['owner'],v['source'],v['category'],total,dates_incomplete=new_incomplete)
+                try:check_expense_room(db,pid,room,v['owner'],v['source'],v['category'],total,dates_incomplete=new_incomplete,subject=v['subject'])
                 except ValueError:
                     combo=(v['owner'],v['source'],v['category'])
-                    if old_incomplete and not new_incomplete and (room.owner_after(v['owner'],total,False)<0 or room.combo_after(combo,total,False)<0):
+                    if old_incomplete and not new_incomplete and (room.owner_after(v['owner'],total,False)<0 or room.combo_after(combo,total,False,v['subject'])<0):
                         message=pending_transfer_date_message(db,pid,*combo) or pending_transfer_date_message(db,pid,v['owner'])
                         if message:raise ValueError(message) from None
                     raise
@@ -2036,12 +2036,12 @@ def apply_action(a):
                     raise ValueError(f'第 {i} 列可能與既有核銷重複。本批資料沒有匯入，請先檢查預覽中的相同日期、科目與金額。')
                 duplicate_keys.setdefault(duplicate_key,[]).append({'row':i})
                 dates_incomplete=not submitted or not voucher
-                check_expense_room(db,pid,room,owner,source,category,total,dates_incomplete=dates_incomplete,prefix=f'第 {i} 列',
+                check_expense_room(db,pid,room,owner,source,category,total,dates_incomplete=dates_incomplete,prefix=f'第 {i} 列',subject=subject,
                                    detail='本批資料未匯入。',planned_prefix=f'第 {i} 列：')
                 is_confirmed=bool(submitted and voucher and submitted<=date.today().isoformat())
                 if is_confirmed and item_reserved.get(item['id'],0) and item_room.get(item['id'],0)-total<item_reserved[item['id']]:raise ValueError(f'第 {i} 列會占用科目「{subject}」的規劃流出。請先調整規劃流用。')
                 if is_confirmed:item_room[item['id']]=item_room.get(item['id'],0)-total
-                room.take(owner,source,category,total,dates_incomplete)
+                room.take(owner,source,category,total,dates_incomplete,subject=subject)
                 prepared.append((i,description,submitted,voucher,owner,source,subject,category,item['id'],total,str(r.get('note') or ''),payees))
             batch_ids={}
             for index,description,submitted,voucher,owner,source,subject,category,item_id,total,note,payees in prepared:
@@ -3109,14 +3109,14 @@ class Handler(BaseHTTPRequestHandler):
                                     source=str(row.get('source') or '').strip();owner=str(row.get('owner') or '').strip();subject=str(row.get('subject') or '').strip();category=str(row.get('category') or '').strip()
                                     warnings.append(f'{f["name"]} 第 {i} 列：找不到經費類別「{source}」、單位「{owner}」、預算科目「{subject}」、經費屬性「{category}」完全相符的預算明細。')
                                 source=str(row.get('source') or '').strip();owner=str(row.get('owner') or '').strip();category=str(row.get('category') or '').strip();combo=(owner,source,category)
-                                with connect() as detail_db:
-                                    check_expense_room(detail_db,pid,room,owner,source,category,total,
-                                                       dates_incomplete=not submitted or not voucher,detail='本列不能匯入。')
                                 subject=str(row.get('subject') or '').strip();note=str(row.get('note') or '')
+                                with connect() as detail_db:
+                                    check_expense_room(detail_db,pid,room,owner,source,category,total,subject=subject,
+                                                       dates_incomplete=not submitted or not voucher,detail='本列不能匯入。')
                                 confirmed=bool(submitted and voucher and submitted<=date.today().isoformat())
                                 company_key=(source,owner,subject,category);company_after=company_room.get(company_key,0)-(total if confirmed else 0)
                                 if confirmed and item_reserved.get(company_key,0)>0 and company_after<item_reserved[company_key]:raise ValueError(f'科目「{subject}」的對帳餘額不足以保留規劃流出。請先調整規劃流用。')
-                                room.take(owner,source,category,total,not submitted or not voucher)
+                                room.take(owner,source,category,total,not submitted or not voucher,subject=subject)
                                 if confirmed and company_after<0:company_balance_warnings.append({'file':f['name'],'row':i,'owner':owner,'source':source,'category':category,'subject':subject,'after':company_after})
                                 if confirmed:company_room[company_key]=company_after
                                 duplicate_key=expense_duplicate_key(submitted,voucher,source,owner,category,subject,total,';'.join(x['name'] for x in payees),note)

@@ -203,8 +203,13 @@ function updateExpenseLimit(){
  const snapshot=S.data.cap_rooms?.[String(S.project)]||{},comboKey=JSON.stringify([owner,source,category]),groupRoom=snapshot.combo?.[comboKey],ownerRoom=snapshot.owner?.[owner];
  const released=old&&!old.voided?Number(old.amount||0):0,oldCombo=old&&old.owner===owner&&old.source===source&&old.category===category,oldOwner=old&&old.owner===owner;
  const roomFor=(room,same)=>{if(!room)return 0;const base=Number(room.base||0)+(same?released:0),undated=Number(room.undated||0)-(same&&old?.dates_incomplete?released:0),inbound=Number(room.inbound||0);return base+(datesIncomplete?inbound:Math.min(inbound,undated))};
- const groupLimit=roomFor(groupRoom,oldCombo),ownerLimit=roomFor(ownerRoom,oldOwner),available=Math.max(0,groupLimit);
- const baseGroup=Number(groupRoom?.base||0)+(oldCombo?released:0),baseOwner=Number(ownerRoom?.base||0)+(oldOwner?released:0);
+ // #191 記在「同單位規劃流入」的科目時，補到超支的部分原本就不需保留，可登錄額度隨之放寬。
+ const holding=sameUnitHolding(owner,source,category),oldSubject=oldCombo&&released?old.subject:'',lineAdjust=oldSubject===subject?released:0;
+ const oldLoss=oldSubject?(a=>sameUnitCovered(a,holding.balance(oldSubject))-sameUnitCovered(a,holding.balance(oldSubject)+released))(Number(holding.inbound[oldSubject]||0)):0;
+ const lineBalance=holding.balance(subject)+lineAdjust,lineInbound=Number(holding.inbound[subject]||0),lineUncovered=lineInbound-sameUnitCovered(lineInbound,lineBalance);
+ const coverLimit=r=>{r-=oldLoss;return r>=Math.max(0,lineBalance)?r+lineUncovered:r};
+ const groupRoomNow=roomFor(groupRoom,oldCombo),groupLimit=coverLimit(groupRoomNow),ownerLimit=roomFor(ownerRoom,oldOwner),available=Math.max(0,groupRoomNow-oldLoss);
+ const baseGroup=coverLimit(Number(groupRoom?.base||0)+(oldCombo?released:0)),baseOwner=Number(ownerRoom?.base||0)+(oldOwner?released:0);
  const sourceBudget=allBudgets.filter(x=>x.source===source).reduce((s,x)=>s+Number(x.initial||0),0),sourceSpent=all.filter(x=>x.source===source).reduce((s,x)=>s+Number(x.amount||0),0),projectBudget=Math.min(Number(proj()?.total_budget||0),allBudgets.reduce((s,x)=>s+Number(x.initial||0),0)),projectSpent=all.reduce((s,x)=>s+Number(x.amount||0),0);
  const caps=[groupLimit,ownerLimit,sourceBudget-sourceSpent,projectBudget-projectSpent];if(lineReserved&&!pending)caps.push(itemRoom);
  const limit=Math.max(0,Math.min(...caps)),baseLimit=Math.max(0,Math.min(baseGroup,baseOwner,sourceBudget-sourceSpent,projectBudget-projectSpent,lineReserved&&!pending?itemRoom:Infinity)),supported=datesIncomplete&&limit>baseLimit,el=$('#expenseLimit');if(!el)return;
@@ -215,7 +220,7 @@ function updateExpenseLimit(){
   const excess=money(amt-subjectAvailable);
   first+=pending?`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，之後以流用補足。</span>`:companyBalance-amt<0?`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，對帳餘額也不夠，通常要先補流用才能入帳。</span>`:`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，之後以流用補足。</span>`;
  }
- let text=`${first}<br>同單位同屬性「${esc(owner)}／${esc(source)}／${esc(category)}」：規劃流出 ${money(reserved)}｜可用 ${money(available)}<br><b class="expense-limit-cap">${supported?`最多可登錄 ${money(limit)} 元（含等待中的流用，日期請先空著）`:`本筆最多可登錄 ${money(limit)} 元（${lineReserved&&!pending&&itemRoom<=available?'科目規劃流出':'受同單位同屬性、單位或專案總額限制'}）`}</b>`;
+ let text=`${first}<br>同單位同屬性「${esc(owner)}／${esc(source)}／${esc(category)}」：規劃流出 ${money(reserved)}｜可用 ${money(available)}<br><b class="expense-limit-cap">${supported?`最多可登錄 ${money(limit)} 元（含等待中的流用，日期請先空著）`:`本筆最多可登錄 ${money(limit)} 元（${limit>available&&groupLimit>available?'含規劃流入此科目的金額':lineReserved&&!pending&&itemRoom<=available?'科目規劃流出':'受同單位同屬性、單位或專案總額限制'}）`}</b>`;
  if(amt>limit)text+='<br><span class="negative">本筆金額超過可登錄額度。</span>';
  el.innerHTML=text;
 }
@@ -223,33 +228,63 @@ function payeeRow(x){return `<div class="payee-row"><input name="payee_name" pat
 function addPayee(){ $('#payeeRows').insertAdjacentHTML('beforeend',payeeRow({name:'',amount:''}));updatePayeeSum() }
 function updatePayeeSum(){let sum=$$('.payee-row [name=payee_amount]').reduce((s,x)=>s+numericMoney(x),0),want=numericMoney($('#expenseForm [name=amount]'));let n=$('#payeeSum');if(n)n.textContent=`已分配 ${money(sum)} 元${want?`／核銷金額 ${money(want)} 元`:''}`}
 // 僅供顯示，以後端為準；基礎額度、日期未填齊與合格規劃流入由 /api/data 提供。
-function transferCapRoom(item,old,level){
+// #191 同單位規劃流用：流入科目已超支的部分只是補帳，同單位同屬性不重複保留；超出的部分（先撥後花）才保留。
+function sameUnitCovered(inbound,balance){return Math.min(inbound,Math.max(0,-balance))}
+function sameUnitHolding(owner,source,category,excludeId=null,adjust={}){
+ const inbound={};let held=0;
+ transfers().forEach(t=>{
+  if(t.status!=='planned'||t.from_budget_item_id==null||!(Number(t.amount)>0)||t.from_owner!==owner||t.source!==source||t.from_category!==category||t.to_owner!==owner)return;
+  if(excludeId!=null&&String(t.id)===String(excludeId))return;
+  const subject=String(t.to_subject||'').trim(),amount=Number(t.amount);
+  if(subject&&t.to_category===category&&transferBudget(source,owner,category,subject))inbound[subject]=(inbound[subject]||0)+amount;else held+=amount;
+ });
+ const balance=subject=>Number(transferBudget(source,owner,category,subject)?.balance||0)+Number(adjust[subject]||0);
+ Object.entries(inbound).forEach(([subject,amount])=>{held+=amount-sameUnitCovered(amount,balance(subject))});
+ return {held,inbound,balance};
+}
+function transferCapRoom(item,old,level,plan=null){
  const group=level==='combo',key=group?JSON.stringify([item.owner,item.source,item.category]):item.owner;
  const snapshot=S.data.cap_rooms?.[String(S.project)]?.[level]?.[key];
  if(!snapshot)return 0;
  let base=Number(snapshot.base||0),inbound=Number(snapshot.inbound||0),undated=Number(snapshot.undated||0);
+ const amount=Number(old?.amount||0),adjust={};
  if(old){
-  const amount=Number(old.amount||0),from=group?old.from_owner===item.owner&&old.source===item.source&&old.from_category===item.category:old.from_owner===item.owner;
+  const from=group?old.from_owner===item.owner&&old.source===item.source&&old.from_category===item.category:old.from_owner===item.owner;
   const to=group?old.to_owner===item.owner&&old.source===item.source&&old.to_category===item.category:old.to_owner===item.owner;
-  if(old.status==='executed'){if(from)base+=amount;if(to)base-=amount}
-  else if(old.status==='planned'){if(from&&(group||old.to_owner!==old.from_owner))base+=amount;if(to&&old.supports_undated)inbound-=amount}
+  if(old.status==='executed'){if(from){base+=amount;adjust[old.from_subject]=(adjust[old.from_subject]||0)+amount}if(to){base-=amount;adjust[old.to_subject]=(adjust[old.to_subject]||0)-amount}}
+  else if(old.status==='planned'){if(from&&old.from_budget_item_id!=null&&old.to_owner!==old.from_owner)base+=amount;if(to&&old.supports_undated)inbound-=amount}
  }
- return base+Math.min(Math.max(0,inbound),undated);
+ let holding=null;
+ if(group){
+  const current=sameUnitHolding(item.owner,item.source,item.category);
+  holding=sameUnitHolding(item.owner,item.source,item.category,old?.status==='planned'?old.id:null,adjust);
+  base+=current.held-holding.held;
+ }
+ const room=base+Math.min(Math.max(0,inbound),undated);
+ if(!group||!plan?.sameUnit)return room;
+ const subjects=plan.subject==='*'?Object.keys(holding.inbound).concat(budgets().filter(x=>x.source===item.source&&x.owner===item.owner&&x.category===item.category).map(x=>x.subject)).filter(x=>x!==item.subject):(plan.subject?[plan.subject]:[]);
+ const uncovered=subject=>{const a=Number(holding.inbound[subject]||0),b=holding.balance(subject);return Math.max(0,Math.max(0,-b)-a)};
+ if(plan.planned){if(room<0)return 0;return room+Math.max(0,...subjects.map(uncovered))}
+ if(!plan.subject||plan.subject==='*')return Infinity;
+ // 已流用補進流入科目後，原本靠它補帳的規劃改為要保留。
+ const a=Number(holding.inbound[plan.subject]||0),deficit=Math.max(0,-holding.balance(plan.subject)),covered=Math.min(a,deficit);
+ return room>=covered?Infinity:Math.max(0,deficit-(covered-room));
 }
-function transferHardLimit(item,old=null,isPlanned=false,targetOwner=''){
+function transferHardLimit(item,old=null,isPlanned=false,targetOwner='',targetSubject=''){
  if(!item)return 0;
  const same=side=>old&&old.source===item.source&&old[`${side}_owner`]===item.owner&&old[`${side}_subject`]===item.subject&&old[`${side}_category`]===item.category;
  const adjustment=Number(old?.amount||0),ownReservation=old?.status==='planned'&&same('from')?adjustment:0;
  let detail=Number(item.available_balance??item.balance??0)+ownReservation;
  if(old?.status==='executed'){if(same('from'))detail+=adjustment;if(same('to'))detail-=adjustment}
- const crossUnit=!!targetOwner&&targetOwner!==item.owner;
- if(isPlanned||crossUnit)detail=Math.min(detail,transferCapRoom(item,old,'combo'));
+ const crossUnit=!!targetOwner&&targetOwner!==item.owner,sameUnit=targetOwner===item.owner||(!targetOwner&&targetSubject==='*');
+ const sameExecuted=sameUnit&&!isPlanned&&!!targetSubject&&targetSubject!=='*';
+ if(isPlanned||crossUnit||sameExecuted)detail=Math.min(detail,transferCapRoom(item,old,'combo',sameUnit?{sameUnit,planned:isPlanned,subject:targetSubject}:null));
  if(crossUnit)detail=Math.min(detail,transferCapRoom(item,old,'owner'));
  return Math.max(0,detail);
 }
-function transferOutOwners(source,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const values=budgets().filter(x=>x.source===source&&(includeUnavailable||transferHardLimit(x,old,isPlanned,targetOwner)>0)).map(x=>x.owner);if(old&&old.source===source)values.push(old.from_owner);return [...new Set(values)].filter(Boolean).sort()}
-function transferOutAttributes(source,owner,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const values=budgets().filter(x=>x.source===source&&x.owner===owner&&(includeUnavailable||transferHardLimit(x,old,isPlanned,targetOwner)>0)).map(x=>x.category);if(old&&old.source===source&&old.from_owner===owner)values.push(old.from_category);return [...new Set(values)].filter(Boolean).sort()}
-function transferOutSubjects(source,owner,category,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const items=budgets().filter(x=>x.source===source&&x.owner===owner&&x.category===category);if(old&&old.source===source&&old.from_owner===owner&&old.from_category===category&&!items.some(x=>x.subject===old.from_subject))items.push({subject:old.from_subject,available_balance:0});return [...new Map(items.filter(x=>x.subject).sort((a,b)=>transferHardLimit(b,old,isPlanned,targetOwner)-transferHardLimit(a,old,isPlanned,targetOwner)||a.subject.localeCompare(b.subject,'zh-Hant')).map(x=>[x.subject,x])).values()].map(x=>x.subject)}
+function transferOutOwners(source,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const values=budgets().filter(x=>x.source===source&&(includeUnavailable||transferHardLimit(x,old,isPlanned,targetOwner,'*')>0)).map(x=>x.owner);if(old&&old.source===source)values.push(old.from_owner);return [...new Set(values)].filter(Boolean).sort()}
+function transferOutAttributes(source,owner,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const values=budgets().filter(x=>x.source===source&&x.owner===owner&&(includeUnavailable||transferHardLimit(x,old,isPlanned,targetOwner,'*')>0)).map(x=>x.category);if(old&&old.source===source&&old.from_owner===owner)values.push(old.from_category);return [...new Set(values)].filter(Boolean).sort()}
+function transferOutSubjects(source,owner,category,old=null,includeUnavailable=false,isPlanned=false,targetOwner='',targetSubject=''){const items=budgets().filter(x=>x.source===source&&x.owner===owner&&x.category===category);if(old&&old.source===source&&old.from_owner===owner&&old.from_category===category&&!items.some(x=>x.subject===old.from_subject))items.push({subject:old.from_subject,available_balance:0});return [...new Map(items.filter(x=>x.subject).sort((a,b)=>transferHardLimit(b,old,isPlanned,targetOwner,targetSubject)-transferHardLimit(a,old,isPlanned,targetOwner,targetSubject)||a.subject.localeCompare(b.subject,'zh-Hant')).map(x=>[x.subject,x])).values()].map(x=>x.subject)}
 function transferTargetSubjects(source,category,old=null){const values=budgets().filter(x=>x.source===source&&x.category===category).map(x=>x.subject);if(old&&old.source===source&&old.to_category===category)values.push(old.to_subject);return [...new Set(values)].filter(Boolean).sort()}
 function transferBudget(source,owner,category,subject){return budgets().find(x=>x.source===source&&x.owner===owner&&x.category===category&&x.subject===subject)}
 function transferPlannedInbound(source,owner,category,subject){return Number(transferBudget(source,owner,category,subject)?.planned_inbound||0)}
@@ -996,7 +1031,7 @@ function transferModal(id){
   if(hint)hint.textContent=planned?'規劃中的欄位可先留白；流出經費類別、單位、屬性、科目與金額填齊後，系統才會保留流出金額。未填齊流出項目或金額時，只記錄需求，不會保留金額。':'';
   setChoiceOptions(f.elements.from_owner,d.source?transferOutOwners(d.source,old,false,planned,d.to_owner):[],'請先選擇經費類別');
   setChoiceOptions(f.elements.from_category,d.source&&d.from_owner?transferOutAttributes(d.source,d.from_owner,old,false,planned,d.to_owner):[],'請先選擇流出單位');
-  const outSubjects=d.source&&d.from_owner&&d.from_category?transferOutSubjects(d.source,d.from_owner,d.from_category,old,false,planned,d.to_owner):[],outLabels=Object.fromEntries(outSubjects.map(subject=>{const item=transferBudget(d.source,d.from_owner,d.from_category,subject),available=transferHardLimit(item,old,planned,d.to_owner);return[subject,`${subject}　可流出 ${money(available)}`]}));
+  const outSubjects=d.source&&d.from_owner&&d.from_category?transferOutSubjects(d.source,d.from_owner,d.from_category,old,false,planned,d.to_owner,d.to_subject):[],outLabels=Object.fromEntries(outSubjects.map(subject=>{const item=transferBudget(d.source,d.from_owner,d.from_category,subject),available=transferHardLimit(item,old,planned,d.to_owner,d.to_subject);return[subject,`${subject}　可流出 ${money(available)}`]}));
   setChoiceOptions(f.elements.from_subject,outSubjects,'請先選擇流出屬性',null,outLabels);
   const canChooseTarget=planned||!!(d.source&&d.from_owner&&d.from_category);
   setChoiceOptions(f.elements.to_owner,canChooseTarget?optList('owner'):[],'請先完成流出經費屬性，或選擇規劃中');
@@ -1031,7 +1066,7 @@ function showTransferLimit(){
  const complete=!!(d.source&&d.from_owner&&d.from_category&&d.from_subject),planned=d.status==='planned';
  if(!complete){el.textContent=planned?'流出項目尚未填齊，目前不會流出金額。':'請填妥流出預算明細，才能查看可流出金額。';return}
  if(!item){el.textContent='找不到完全相符的流出預算明細，無法流出。';return}
- const amount=numericMoney(d.amount),limit=transferHardLimit(item,old,planned,d.to_owner);
+ const amount=numericMoney(d.amount),limit=transferHardLimit(item,old,planned,d.to_owner,d.to_subject);
  if(amount>limit){el.textContent=`不能流出：最多 ${money(limit)} 元，請改小金額`;return}
  el.textContent=`最多可流出 ${money(limit)} 元`;
 }
