@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ledger import LedgerCapError, cross_unit_reservations, planned_reservation_message, validate_ledger_caps, ledger_cap_balances, validate_reserved_funding, totals, round_amount, execution_ratio, check_ledger_caps, expense_cap_room, check_expense_room, expense_subject_overspend, batch_subject_overdraws, cap_state, eligible_planned_inbound, expense_dates_incomplete, transfer_supports_undated
+from ledger import same_unit_inbound, LedgerCapError, cross_unit_reservations, planned_reservation_message, validate_ledger_caps, ledger_cap_balances, validate_reserved_funding, totals, round_amount, execution_ratio, check_ledger_caps, expense_cap_room, check_expense_room, expense_subject_overspend, batch_subject_overdraws, cap_state, eligible_planned_inbound, expense_dates_incomplete, transfer_supports_undated
 
 import csv
 import base64
@@ -1198,6 +1198,182 @@ def strict_positive_ids(value, label):
     return result
 
 
+def save_transfer(db,a,check_only=False):
+    """Validate and save one transfer (the transfer_save action). check_only stops after the field checks."""
+    v=a['data'];pid=int(v['project_id']);project=require_project(db,pid);status=str(v.get('status') or '')
+    inbound_before=cap_state(db,pid)
+    if status not in ('planned','executed'):raise ValueError('請選擇流用狀態')
+    keys=('date','source','from_owner','from_subject','from_category','to_owner','to_subject','to_category')
+    for key in keys:v[key]=str(v.get(key) or '').strip()
+    raw_amount=str(v.get('amount') if v.get('amount') is not None else '').strip();amount=input_amount(raw_amount,'流用金額') if raw_amount else None
+    v['note']=str(v.get('note') or '').strip()
+    old=db.execute("SELECT * FROM transfers WHERE id=? AND project_id=?",(int(v['id']),pid)).fetchone() if v.get('id') else None
+    if v.get('id') and not old:raise ValueError('此流用紀錄已不存在或不屬於目前專案')
+    if old:validate_transfer_unlocked(old)
+    before_balances={item['id']:item for item in totals(db,pid)} if old and old['status']=='executed' else {}
+    if status=='executed':
+        if not all(v[k] for k in keys):raise ValueError('已流用需填妥流用日期、經費類別、流出與流入單位／屬性／科目')
+        if amount is None or amount<=0:raise ValueError('已流用金額需大於 0')
+        v['date']=validate_transfer_date(project,v['date'])
+    else:
+        if v['date']:v['date']=validate_transfer_date(project,v['date'])
+        if amount is not None and amount<=0:raise ValueError('規劃金額需大於 0')
+        if not any(v[k] for k in keys) and amount is None and not v['note']:raise ValueError('請至少填寫一項規劃資訊或備註')
+    if v['source']:require_project_option(db,pid,'source',v['source'],'經費類別')
+    for key in ('from_owner','to_owner'):
+        if v[key]:require_project_option(db,pid,'owner',v[key],'單位')
+    for key in ('from_subject','to_subject'):
+        if v[key]:require_project_option(db,pid,'subject',v[key],'預算科目')
+    for key in ('from_category','to_category'):
+        if v[key]:require_project_option(db,pid,'category',v[key],'經費屬性')
+    if v['from_category'] and v['from_category']!=v['to_category']:raise ValueError('流出經費屬性已選擇時，流入經費屬性必須相同')
+    if v['to_subject'] and not v['to_category']:raise ValueError('選擇流入預算科目前，請先選擇流入經費屬性')
+    if v['to_subject'] and v['to_category']:
+        mapped=db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND source=? AND subject=? AND category=? LIMIT 1",(pid,v['source'],v['to_subject'],v['to_category'])).fetchone()
+        legacy_same=bool(old and old['source']==v['source'] and old['to_subject']==v['to_subject'] and old['to_category']==v['to_category'])
+        if not mapped and not legacy_same:raise ValueError('本專案尚無相同經費類別、經費屬性及預算科目的預算明細。請先建立 0 元預算明細，再新增流用。')
+    if all(v[k] for k in ('source','from_owner','from_subject','from_category','to_owner','to_subject','to_category')) and v['from_owner']==v['to_owner'] and v['from_subject']==v['to_subject'] and v['from_category']==v['to_category']:raise ValueError('流出與流入不可為同一項目')
+    if check_only:return {'ok':True}
+    if old:db.execute('SAVEPOINT transfer_edit_check');db.execute('DELETE FROM transfers WHERE id=?',(old['id'],))
+    out=totals(db,pid);source_complete=all(v[k] for k in ('source','from_owner','from_subject','from_category'));src=None
+    if source_complete:
+        src=next((x for x in out if x['source']==v['source'] and x['owner']==v['from_owner'] and x['subject']==v['from_subject'] and x['category']==v['from_category']),None)
+        if status=='executed' or (amount is not None and amount>0):
+            if not src:raise ValueError('找不到完全相符的流出預算明細')
+        if src and status=='planned' and amount is not None and amount>0 and amount>src['available_balance']:
+            raise ValueError(f'不能流出：最多 {max(0,src["available_balance"]):,} 元，請改小金額')
+    elif status=='executed':raise ValueError('已流用必須填妥流出預算明細')
+    target=None
+    if status=='executed':
+        target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category'])).fetchone()
+        if not target:
+            if not a.get('confirm_missing_budget_item'):raise ValueError('流入單位尚無相符的預算明細，請重新儲存並確認建立 0 元預算明細。')
+            db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category']))
+            target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category'])).fetchone()
+        if amount>src['available_balance']:raise ValueError(f'不能流出：最多 {max(0,src["available_balance"]):,} 元，請改小金額')
+    if old:
+        columns=list(old.keys());db.execute('INSERT INTO transfers('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',tuple(old))
+    from_id=src['id'] if src and source_complete else None;to_id=target['id'] if target and status=='executed' else None
+    if v.get('id'):
+        db.execute("UPDATE transfers SET date=?,source=?,from_owner=?,from_subject=?,from_category=?,to_owner=?,to_subject=?,to_category=?,status=?,amount=?,note=?,from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(v['date'],v['source'],v['from_owner'],v['from_subject'],v['from_category'],v['to_owner'],v['to_subject'],v['to_category'],status,amount,v['note'],from_id,to_id,int(v['id'])))
+    else:
+        db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,note,locked,from_budget_item_id,to_budget_item_id) VALUES(?,?,?,?,?,?,?,?,?,?,?, ?,0,?,?)",(pid,v['date'],v['source'],v['from_owner'],v['from_subject'],v['from_category'],v['to_owner'],v['to_subject'],v['to_category'],status,amount,v['note'],from_id,to_id))
+    loss=planned_inbound_loss(db,pid,inbound_before,'修改') if old else None
+    if loss:raise loss
+    validate_ledger_caps(db,pid)
+    validate_reserved_funding(db,pid)
+    if before_balances:
+        overdraws=[]
+        for item in totals(db,pid):
+            before=before_balances.get(item['id'])
+            if before and item['company_balance']<before['company_balance'] and item['company_balance']<0:
+                overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['company_balance'],'before_balance':before['company_balance'],'after_balance':item['company_balance']})
+        if overdraws and not a.get('confirm_overdraw'):
+            db.execute('ROLLBACK TO transfer_edit_check');db.execute('RELEASE transfer_edit_check')
+            return {'ok':True,'confirmation_required':True,'overdraws':overdraws}
+    if old:db.execute('RELEASE transfer_edit_check')
+    for key,kind in (('from_owner','owner'),('to_owner','owner'),('from_subject','subject'),('to_subject','subject')):
+        if v[key]:ensure_project_option(db,pid,kind,v[key])
+    return {'ok':True}
+
+
+TRANSFER_KEYS=('source','from_owner','from_subject','from_category','to_owner','to_subject','to_category')
+
+
+def transfer_limit(db,a):
+    """#193: largest and smallest amount transfer_save would accept for this form, found by trial saves.
+
+    Every trial runs inside a savepoint and is rolled back, so nothing is written.
+    """
+    v=dict(a.get('data') or {});pid=int(v['project_id'])
+    for key in TRANSFER_KEYS+('date','status'):v[key]=str(v.get(key) or '').strip()
+    def payload(amount):return {'op':'transfer_save','data':{**v,'amount':amount},'confirm_missing_budget_item':True,'confirm_overdraw':True}
+    def run(amount,check_only=False):
+        db.execute('SAVEPOINT transfer_limit_trial')
+        try:
+            result=save_transfer(db,payload(amount),check_only);return bool(result.get('ok')),''
+        except ValueError as error:return False,str(error)
+        finally:
+            db.execute('ROLLBACK TO transfer_limit_trial');db.execute('RELEASE transfer_limit_trial')
+    ok,message=run(1,True)
+    if not ok:return {'ok':True,'max':None,'min':None,'message':message}
+    status=v['status'];same_unit=v['from_owner']==v['to_owner']
+    old=db.execute('SELECT * FROM transfers WHERE id=? AND project_id=?',(int(v['id']),pid)).fetchone() if v.get('id') else None
+    db.execute('SAVEPOINT transfer_limit_state')
+    try:
+        if old:db.execute('DELETE FROM transfers WHERE id=?',(old['id'],))
+        items={(x['source'],x['owner'],x['category'],x['subject']):x for x in totals(db,pid)}
+        src=items.get((v['source'],v['from_owner'],v['from_category'],v['from_subject']))
+        state=cap_state(db,pid)['balances'];inbound=same_unit_inbound(db,pid)
+        target=items.get((v['source'],v['to_owner'],v['to_category'],v['to_subject']))
+    finally:
+        db.execute('ROLLBACK TO transfer_limit_state');db.execute('RELEASE transfer_limit_state')
+    if not src:return {'ok':True,'max':None,'min':None,'message':'找不到完全相符的流出預算明細'}
+    own=max(0,round_amount(src['available_balance']))
+    combo=round_amount(state.get(('combo',v['from_owner'],v['source'],v['from_category']),0))
+    owner=round_amount(state.get(('owner',v['from_owner']),0));source=round_amount(state.get(('source',v['source']),0));project=round_amount(state.get(('project',),0))
+    uncovered=0
+    if status=='planned' and same_unit and target:
+        deficit=max(0,-round_amount(target['balance']))
+        uncovered=max(0,deficit-inbound.get((v['source'],v['to_owner'],v['to_category'],v['to_subject']),0))
+    covered_room=max(0,combo)+uncovered if combo>=0 else 0
+    tried={}
+    def feasible(amount):
+        if amount not in tried:tried[amount]=run(amount)[0]
+        return tried[amount]
+    def search(good,bad,want_max=True):
+        # good is accepted, bad is rejected; narrow down to the edge between them.
+        while abs(bad-good)>1:
+            mid=(good+bad)//2
+            if feasible(mid):good=mid
+            else:bad=mid
+        return good if want_max else good
+    candidates=sorted({x for x in (own,combo,covered_room,owner,source,project,round_amount(old['amount'] or 0) if old else 0) if 0<x<=own},reverse=True)
+    top=0
+    if own and feasible(own):top=own
+    else:
+        good=next((x for x in candidates if x<own and feasible(x)),0) or (1 if own and feasible(1) else 0)
+        if good:
+            above=min([x for x in candidates if x>good]+[own])
+            top=search(good,above) if feasible(good+1) else good
+    bottom=1
+    if top and not feasible(1):
+        bad,good=1,top
+        while good-bad>1:
+            mid=(good+bad)//2
+            if feasible(mid):good=mid
+            else:bad=mid
+        bottom=good
+    place=f"{v['from_owner']}{v['from_category']}"
+    if top>=own:reason=''
+    elif top==0:reason=run(1)[1]
+    elif uncovered and top==covered_room:reason=f"＝ 補{v['to_subject']}超支 {uncovered:,} ＋ {place}剩下可自由用的 {max(0,combo):,}"
+    elif top==max(0,combo):reason=f"{place}剩下可自由用的錢只有 {top:,}"+(f"（{v['to_subject']}沒有超支）" if status=='planned' and same_unit and v['to_subject'] else '')
+    elif top==max(0,owner):reason=f"{v['from_owner']}剩下可自由用的錢只有 {top:,}"
+    elif top==max(0,source):reason=f"{v['source']}剩下可自由用的錢只有 {top:,}"
+    elif top==max(0,project):reason=f"專案剩下可自由用的錢只有 {top:,}"
+    else:reason='受其他規劃或核銷限制'
+    min_reason=''
+    if bottom>1:
+        who=v['to_owner'] if not same_unit else f"{v['to_owner']}{v['to_category']}"
+        min_reason=f"{who}已有待核銷要用這筆錢，改得更少{who}的錢會不夠" if status=='planned' else f"{who}已用掉這筆錢，改得更少{who}的錢會不夠"
+    return {'ok':True,'max':top,'min':bottom,'own':own,'reason':reason,'min_reason':min_reason}
+
+
+def transfer_limit_error(db,a,error):
+    """#193: when a save fails, say the same limit the form shows; keep other errors as they are."""
+    v=a.get('data') or {}
+    try:amount=round_amount(v.get('amount')) if str(v.get('amount') or '').strip() else 0
+    except (TypeError,ValueError):return error
+    if amount<=0 or not all(str(v.get(k) or '').strip() for k in TRANSFER_KEYS):return error
+    db.rollback();db.execute('BEGIN IMMEDIATE')
+    limit=transfer_limit(db,a)
+    if limit.get('max') is None or (limit['max']==0 and limit.get('own',0)>0):return error
+    if amount>limit['max']:return ValueError(f"不能流出：最多 {limit['max']:,} 元，請改小金額"+(f"（{limit['reason'].lstrip('＝ ')}）" if limit['reason'] else ''))
+    if amount<limit['min']:return ValueError(f"不能修改：最少 {limit['min']:,} 元，請改大金額（{limit['min_reason']}）")
+    return error
+
+
 def apply_action(a):
     op=a.get('op')
     if op in ('budget_save','expense_save','transfer_save','reference_save') and isinstance(a.get('data'),dict):
@@ -1589,80 +1765,11 @@ def apply_action(a):
             db.execute('RELEASE expense_save_confirmation')
             return {'ok':True,'id':eid,'batch_id':batch_id}
         if op=='transfer_save':
-            v=a['data'];pid=int(v['project_id']);project=require_project(db,pid);status=str(v.get('status') or '')
-            inbound_before=cap_state(db,pid)
-            if status not in ('planned','executed'):raise ValueError('請選擇流用狀態')
-            keys=('date','source','from_owner','from_subject','from_category','to_owner','to_subject','to_category')
-            for key in keys:v[key]=str(v.get(key) or '').strip()
-            raw_amount=str(v.get('amount') if v.get('amount') is not None else '').strip();amount=input_amount(raw_amount,'流用金額') if raw_amount else None
-            v['note']=str(v.get('note') or '').strip()
-            old=db.execute("SELECT * FROM transfers WHERE id=? AND project_id=?",(int(v['id']),pid)).fetchone() if v.get('id') else None
-            if v.get('id') and not old:raise ValueError('此流用紀錄已不存在或不屬於目前專案')
-            if old:validate_transfer_unlocked(old)
-            before_balances={item['id']:item for item in totals(db,pid)} if old and old['status']=='executed' else {}
-            if status=='executed':
-                if not all(v[k] for k in keys):raise ValueError('已流用需填妥流用日期、經費類別、流出與流入單位／屬性／科目')
-                if amount is None or amount<=0:raise ValueError('已流用金額需大於 0')
-                v['date']=validate_transfer_date(project,v['date'])
-            else:
-                if v['date']:v['date']=validate_transfer_date(project,v['date'])
-                if amount is not None and amount<=0:raise ValueError('規劃金額需大於 0')
-                if not any(v[k] for k in keys) and amount is None and not v['note']:raise ValueError('請至少填寫一項規劃資訊或備註')
-            if v['source']:require_project_option(db,pid,'source',v['source'],'經費類別')
-            for key in ('from_owner','to_owner'):
-                if v[key]:require_project_option(db,pid,'owner',v[key],'單位')
-            for key in ('from_subject','to_subject'):
-                if v[key]:require_project_option(db,pid,'subject',v[key],'預算科目')
-            for key in ('from_category','to_category'):
-                if v[key]:require_project_option(db,pid,'category',v[key],'經費屬性')
-            if v['from_category'] and v['from_category']!=v['to_category']:raise ValueError('流出經費屬性已選擇時，流入經費屬性必須相同')
-            if v['to_subject'] and not v['to_category']:raise ValueError('選擇流入預算科目前，請先選擇流入經費屬性')
-            if v['to_subject'] and v['to_category']:
-                mapped=db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND source=? AND subject=? AND category=? LIMIT 1",(pid,v['source'],v['to_subject'],v['to_category'])).fetchone()
-                legacy_same=bool(old and old['source']==v['source'] and old['to_subject']==v['to_subject'] and old['to_category']==v['to_category'])
-                if not mapped and not legacy_same:raise ValueError('本專案尚無相同經費類別、經費屬性及預算科目的預算明細。請先建立 0 元預算明細，再新增流用。')
-            if all(v[k] for k in ('source','from_owner','from_subject','from_category','to_owner','to_subject','to_category')) and v['from_owner']==v['to_owner'] and v['from_subject']==v['to_subject'] and v['from_category']==v['to_category']:raise ValueError('流出與流入不可為同一項目')
-            if old:db.execute('SAVEPOINT transfer_edit_check');db.execute('DELETE FROM transfers WHERE id=?',(old['id'],))
-            out=totals(db,pid);source_complete=all(v[k] for k in ('source','from_owner','from_subject','from_category'));src=None
-            if source_complete:
-                src=next((x for x in out if x['source']==v['source'] and x['owner']==v['from_owner'] and x['subject']==v['from_subject'] and x['category']==v['from_category']),None)
-                if status=='executed' or (amount is not None and amount>0):
-                    if not src:raise ValueError('找不到完全相符的流出預算明細')
-                if src and status=='planned' and amount is not None and amount>0 and amount>src['available_balance']:
-                    raise ValueError(f'不能流出：最多 {max(0,src["available_balance"]):,} 元，請改小金額')
-            elif status=='executed':raise ValueError('已流用必須填妥流出預算明細')
-            target=None
-            if status=='executed':
-                target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category'])).fetchone()
-                if not target:
-                    if not a.get('confirm_missing_budget_item'):raise ValueError('流入單位尚無相符的預算明細，請重新儲存並確認建立 0 元預算明細。')
-                    db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category']))
-                    target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['to_owner'],v['to_subject'],v['to_category'])).fetchone()
-                if amount>src['available_balance']:raise ValueError(f'不能流出：最多 {max(0,src["available_balance"]):,} 元，請改小金額')
-            if old:
-                columns=list(old.keys());db.execute('INSERT INTO transfers('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',tuple(old))
-            from_id=src['id'] if src and source_complete else None;to_id=target['id'] if target and status=='executed' else None
-            if v.get('id'):
-                db.execute("UPDATE transfers SET date=?,source=?,from_owner=?,from_subject=?,from_category=?,to_owner=?,to_subject=?,to_category=?,status=?,amount=?,note=?,from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(v['date'],v['source'],v['from_owner'],v['from_subject'],v['from_category'],v['to_owner'],v['to_subject'],v['to_category'],status,amount,v['note'],from_id,to_id,int(v['id'])))
-            else:
-                db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,note,locked,from_budget_item_id,to_budget_item_id) VALUES(?,?,?,?,?,?,?,?,?,?,?, ?,0,?,?)",(pid,v['date'],v['source'],v['from_owner'],v['from_subject'],v['from_category'],v['to_owner'],v['to_subject'],v['to_category'],status,amount,v['note'],from_id,to_id))
-            loss=planned_inbound_loss(db,pid,inbound_before,'修改') if old else None
-            if loss:raise loss
-            validate_ledger_caps(db,pid)
-            validate_reserved_funding(db,pid)
-            if before_balances:
-                overdraws=[]
-                for item in totals(db,pid):
-                    before=before_balances.get(item['id'])
-                    if before and item['company_balance']<before['company_balance'] and item['company_balance']<0:
-                        overdraws.append({'source':item['source'],'owner':item['owner'],'subject':item['subject'],'category':item['category'],'deficit':-item['company_balance'],'before_balance':before['company_balance'],'after_balance':item['company_balance']})
-                if overdraws and not a.get('confirm_overdraw'):
-                    db.execute('ROLLBACK TO transfer_edit_check');db.execute('RELEASE transfer_edit_check')
-                    return {'ok':True,'confirmation_required':True,'overdraws':overdraws}
-            if old:db.execute('RELEASE transfer_edit_check')
-            for key,kind in (('from_owner','owner'),('to_owner','owner'),('from_subject','subject'),('to_subject','subject')):
-                if v[key]:ensure_project_option(db,pid,kind,v[key])
-            return {'ok':True}
+            try:return save_transfer(db,a)
+            except ValueError as error:raise transfer_limit_error(db,a,error) from None
+        if op=='transfer_limit':
+            try:return transfer_limit(db,a)
+            finally:db.rollback()
         if op=='transfer_bulk_execute':
             pid=int(a['project_id']);project=require_project(db,pid);ids=list(dict.fromkeys(int(x) for x in a.get('ids',[])))
             if not ids:raise ValueError('請先勾選流用紀錄')

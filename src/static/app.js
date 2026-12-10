@@ -242,49 +242,18 @@ function sameUnitHolding(owner,source,category,excludeId=null,adjust={}){
  Object.entries(inbound).forEach(([subject,amount])=>{held+=amount-sameUnitCovered(amount,balance(subject))});
  return {held,inbound,balance};
 }
-function transferCapRoom(item,old,level,plan=null){
- const group=level==='combo',key=group?JSON.stringify([item.owner,item.source,item.category]):item.owner;
- const snapshot=S.data.cap_rooms?.[String(S.project)]?.[level]?.[key];
- if(!snapshot)return 0;
- let base=Number(snapshot.base||0),inbound=Number(snapshot.inbound||0),undated=Number(snapshot.undated||0);
- const amount=Number(old?.amount||0),adjust={};
- if(old){
-  const from=group?old.from_owner===item.owner&&old.source===item.source&&old.from_category===item.category:old.from_owner===item.owner;
-  const to=group?old.to_owner===item.owner&&old.source===item.source&&old.to_category===item.category:old.to_owner===item.owner;
-  if(old.status==='executed'){if(from){base+=amount;adjust[old.from_subject]=(adjust[old.from_subject]||0)+amount}if(to){base-=amount;adjust[old.to_subject]=(adjust[old.to_subject]||0)-amount}}
-  else if(old.status==='planned'){if(from&&old.from_budget_item_id!=null&&old.to_owner!==old.from_owner)base+=amount;if(to&&old.supports_undated)inbound-=amount}
- }
- let holding=null;
- if(group){
-  const current=sameUnitHolding(item.owner,item.source,item.category);
-  holding=sameUnitHolding(item.owner,item.source,item.category,old?.status==='planned'?old.id:null,adjust);
-  base+=current.held-holding.held;
- }
- const room=base+Math.min(Math.max(0,inbound),undated);
- if(!group||!plan?.sameUnit)return room;
- const subjects=plan.subject==='*'?Object.keys(holding.inbound).concat(budgets().filter(x=>x.source===item.source&&x.owner===item.owner&&x.category===item.category).map(x=>x.subject)).filter(x=>x!==item.subject):(plan.subject?[plan.subject]:[]);
- const uncovered=subject=>{const a=Number(holding.inbound[subject]||0),b=holding.balance(subject);return Math.max(0,Math.max(0,-b)-a)};
- if(plan.planned){if(room<0)return 0;return room+Math.max(0,...subjects.map(uncovered))}
- if(!plan.subject||plan.subject==='*')return Infinity;
- // 已流用補進流入科目後，原本靠它補帳的規劃改為要保留。
- const a=Number(holding.inbound[plan.subject]||0),deficit=Math.max(0,-holding.balance(plan.subject)),covered=Math.min(a,deficit);
- return room>=covered?Infinity:Math.max(0,deficit-(covered-room));
-}
-function transferHardLimit(item,old=null,isPlanned=false,targetOwner='',targetSubject=''){
+// #193 流出選單只看科目自己的可用（編輯時把這筆原金額加回）；真正上限由後端 transfer_limit 試算。
+function transferOutAvailable(item,old=null){
  if(!item)return 0;
  const same=side=>old&&old.source===item.source&&old[`${side}_owner`]===item.owner&&old[`${side}_subject`]===item.subject&&old[`${side}_category`]===item.category;
- const adjustment=Number(old?.amount||0),ownReservation=old?.status==='planned'&&same('from')?adjustment:0;
- let detail=Number(item.available_balance??item.balance??0)+ownReservation;
- if(old?.status==='executed'){if(same('from'))detail+=adjustment;if(same('to'))detail-=adjustment}
- const crossUnit=!!targetOwner&&targetOwner!==item.owner,sameUnit=targetOwner===item.owner||(!targetOwner&&targetSubject==='*');
- const sameExecuted=sameUnit&&!isPlanned&&!!targetSubject&&targetSubject!=='*';
- if(isPlanned||crossUnit||sameExecuted)detail=Math.min(detail,transferCapRoom(item,old,'combo',sameUnit?{sameUnit,planned:isPlanned,subject:targetSubject}:null));
- if(crossUnit)detail=Math.min(detail,transferCapRoom(item,old,'owner'));
- return Math.max(0,detail);
+ const amount=Number(old?.amount||0);let value=Number(item.available_balance??item.balance??0);
+ if(old?.status==='planned'&&old.from_budget_item_id!=null&&same('from'))value+=amount;
+ if(old?.status==='executed'){if(same('from'))value+=amount;if(same('to'))value-=amount}
+ return value;
 }
-function transferOutOwners(source,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const values=budgets().filter(x=>x.source===source&&(includeUnavailable||transferHardLimit(x,old,isPlanned,targetOwner,'*')>0)).map(x=>x.owner);if(old&&old.source===source)values.push(old.from_owner);return [...new Set(values)].filter(Boolean).sort()}
-function transferOutAttributes(source,owner,old=null,includeUnavailable=false,isPlanned=false,targetOwner=''){const values=budgets().filter(x=>x.source===source&&x.owner===owner&&(includeUnavailable||transferHardLimit(x,old,isPlanned,targetOwner,'*')>0)).map(x=>x.category);if(old&&old.source===source&&old.from_owner===owner)values.push(old.from_category);return [...new Set(values)].filter(Boolean).sort()}
-function transferOutSubjects(source,owner,category,old=null,includeUnavailable=false,isPlanned=false,targetOwner='',targetSubject=''){const items=budgets().filter(x=>x.source===source&&x.owner===owner&&x.category===category);if(old&&old.source===source&&old.from_owner===owner&&old.from_category===category&&!items.some(x=>x.subject===old.from_subject))items.push({subject:old.from_subject,available_balance:0});return [...new Map(items.filter(x=>x.subject).sort((a,b)=>transferHardLimit(b,old,isPlanned,targetOwner,targetSubject)-transferHardLimit(a,old,isPlanned,targetOwner,targetSubject)||a.subject.localeCompare(b.subject,'zh-Hant')).map(x=>[x.subject,x])).values()].map(x=>x.subject)}
+function transferOutOwners(source,old=null,includeUnavailable=false){const values=budgets().filter(x=>x.source===source&&(includeUnavailable||transferOutAvailable(x,old)>0)).map(x=>x.owner);if(old&&old.source===source)values.push(old.from_owner);return [...new Set(values)].filter(Boolean).sort()}
+function transferOutAttributes(source,owner,old=null,includeUnavailable=false){const values=budgets().filter(x=>x.source===source&&x.owner===owner&&(includeUnavailable||transferOutAvailable(x,old)>0)).map(x=>x.category);if(old&&old.source===source&&old.from_owner===owner)values.push(old.from_category);return [...new Set(values)].filter(Boolean).sort()}
+function transferOutSubjects(source,owner,category,old=null,includeUnavailable=false){const keep=old&&old.source===source&&old.from_owner===owner&&old.from_category===category?old.from_subject:'';const items=budgets().filter(x=>x.source===source&&x.owner===owner&&x.category===category&&x.subject&&(includeUnavailable||x.subject===keep||transferOutAvailable(x,old)>0));if(keep&&!items.some(x=>x.subject===keep))items.push({subject:keep,available_balance:0});return [...new Map(items.sort((a,b)=>transferOutAvailable(b,old)-transferOutAvailable(a,old)||a.subject.localeCompare(b.subject,'zh-Hant')).map(x=>[x.subject,x])).values()].map(x=>x.subject)}
 function transferTargetSubjects(source,category,old=null){const values=budgets().filter(x=>x.source===source&&x.category===category).map(x=>x.subject);if(old&&old.source===source&&old.to_category===category)values.push(old.to_subject);return [...new Set(values)].filter(Boolean).sort()}
 function transferBudget(source,owner,category,subject){return budgets().find(x=>x.source===source&&x.owner===owner&&x.category===category&&x.subject===subject)}
 function transferPlannedInbound(source,owner,category,subject){return Number(transferBudget(source,owner,category,subject)?.planned_inbound||0)}
@@ -1029,10 +998,11 @@ function transferModal(id){
   requiredNames.forEach(name=>setRequired(name,executed));
   const hint=$('#transferStatusHint');
   if(hint)hint.textContent=planned?'規劃中的欄位可先留白；流出經費類別、單位、屬性、科目與金額填齊後，系統才會保留流出金額。未填齊流出項目或金額時，只記錄需求，不會保留金額。':'';
-  setChoiceOptions(f.elements.from_owner,d.source?transferOutOwners(d.source,old,false,planned,d.to_owner):[],'請先選擇經費類別');
-  setChoiceOptions(f.elements.from_category,d.source&&d.from_owner?transferOutAttributes(d.source,d.from_owner,old,false,planned,d.to_owner):[],'請先選擇流出單位');
-  const outSubjects=d.source&&d.from_owner&&d.from_category?transferOutSubjects(d.source,d.from_owner,d.from_category,old,false,planned,d.to_owner,d.to_subject):[],outLabels=Object.fromEntries(outSubjects.map(subject=>{const item=transferBudget(d.source,d.from_owner,d.from_category,subject),available=transferHardLimit(item,old,planned,d.to_owner,d.to_subject);return[subject,`${subject}　可流出 ${money(available)}`]}));
-  setChoiceOptions(f.elements.from_subject,outSubjects,'請先選擇流出屬性',null,outLabels);
+  transferLimitCache=null;
+  setChoiceOptions(f.elements.from_owner,d.source?transferOutOwners(d.source,old):[],d.source?'沒有可流出的單位':'請先選擇經費類別');
+  setChoiceOptions(f.elements.from_category,d.source&&d.from_owner?transferOutAttributes(d.source,d.from_owner,old):[],d.from_owner?'沒有可流出的經費屬性':'請先選擇流出單位');
+  const outSubjects=d.source&&d.from_owner&&d.from_category?transferOutSubjects(d.source,d.from_owner,d.from_category,old):[],outLabels=Object.fromEntries(outSubjects.map(subject=>[subject,`${subject}　可用 ${money(transferOutAvailable(transferBudget(d.source,d.from_owner,d.from_category,subject),old))}`]));
+  setChoiceOptions(f.elements.from_subject,outSubjects,d.from_category?'沒有可流出的科目':'請先選擇流出屬性',null,outLabels);
   const canChooseTarget=planned||!!(d.source&&d.from_owner&&d.from_category);
   setChoiceOptions(f.elements.to_owner,canChooseTarget?optList('owner'):[],'請先完成流出經費屬性，或選擇規劃中');
   const targetCategories=d.from_category?[d.from_category]:(planned?optList('category'):[]);
@@ -1058,17 +1028,34 @@ function transferModal(id){
  refresh();
 }
 function openTransferBudgetPanel(){const f=$('#transferForm');if(!f)return;openBudgetPanel({source:choiceValue(f.elements.source),category:choiceValue(f.elements.from_category),from_owner:choiceValue(f.elements.from_owner),to_owner:choiceValue(f.elements.to_owner)})}
-// 僅供顯示，以後端為準。
+// #193 上限由後端試算（transfer_limit），畫面只顯示結果；改金額時不重算。
+let transferLimitCache=null,transferLimitSeq=0,transferLimitTimer=null;
 function showTransferLimit(){
- const d=formData('#transferForm',false),old=d.id?transfers().find(t=>String(t.id)===String(d.id)):null;
- const item=transferBudget(d.source,d.from_owner,d.from_category,d.from_subject),el=$('#transferLimit');
+ const d=formData('#transferForm',false),el=$('#transferLimit');
  if(!el)return;
  const complete=!!(d.source&&d.from_owner&&d.from_category&&d.from_subject),planned=d.status==='planned';
  if(!complete){el.textContent=planned?'流出項目尚未填齊，目前不會流出金額。':'請填妥流出預算明細，才能查看可流出金額。';return}
- if(!item){el.textContent='找不到完全相符的流出預算明細，無法流出。';return}
- const amount=numericMoney(d.amount),limit=transferHardLimit(item,old,planned,d.to_owner,d.to_subject);
- if(amount>limit){el.textContent=`不能流出：最多 ${money(limit)} 元，請改小金額`;return}
- el.textContent=`最多可流出 ${money(limit)} 元`;
+ if(!transferBudget(d.source,d.from_owner,d.from_category,d.from_subject)){el.textContent='找不到完全相符的流出預算明細，無法流出。';return}
+ if(!(d.to_owner&&d.to_category&&d.to_subject)){el.textContent='選好流出與流入科目後，這裡會顯示最多可流出多少。';return}
+ const key=JSON.stringify(['id','status','date','source','from_owner','from_category','from_subject','to_owner','to_category','to_subject'].map(k=>d[k]||''));
+ if(transferLimitCache?.key===key){paintTransferLimit(transferLimitCache.value);return}
+ const seq=++transferLimitSeq;el.textContent='計算可流出金額…';clearTimeout(transferLimitTimer);
+ transferLimitTimer=setTimeout(async()=>{
+  try{const value=await api({op:'transfer_limit',data:{...d,project_id:S.project}});if(seq!==transferLimitSeq)return;transferLimitCache={key,value};paintTransferLimit(value)}
+  catch(e){if(seq===transferLimitSeq)el.textContent=e.message}
+ },150);
+}
+function paintTransferLimit(v){
+ const el=$('#transferLimit'),form=$('#transferForm');if(!el||!form)return;
+ if(v.max==null){el.textContent=v.message||'無法計算可流出金額';return}
+ const amount=numericMoney(form.elements.amount),why=v.reason?(v.reason.startsWith('＝')?' '+v.reason:'：'+v.reason):'';
+ let head=v.min>1?`金額可填 ${money(v.min)}～${money(v.max)} 元`:`最多可流出 ${money(v.max)} 元`,lines=[];
+ if(amount>v.max)head=`不能流出：最多 ${money(v.max)} 元，請改小金額`;
+ else if(amount&&amount<v.min)head=`不能修改：最少 ${money(v.min)} 元，請改大金額`;
+ if(v.min>1){lines.push(`・最多 ${money(v.max)}${why}`);lines.push(`・最少 ${money(v.min)}：${v.min_reason}`)}
+ else if(v.reason)lines.push(v.reason);
+ const bad=amount>v.max||(amount&&amount<v.min);
+ el.innerHTML=`<b class="${bad?'negative':''}">${esc(head)}</b>`+lines.map(x=>`<br><span class="transfer-limit-reason">${esc(x)}</span>`).join('');
 }
 
 // Import previews show the row number in the source file (header = row 1), matching error and duplicate messages.
