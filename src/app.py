@@ -2332,9 +2332,11 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
     def payee_names(x):return '；'.join(z['name'] for z in data['payees'].get(str(x['id']),[]))
     def payee_amounts(x):return '；'.join(str(round_amount(z['amount'])) for z in data['payees'].get(str(x['id']),[]))
     def expense_state(x):return '作廢' if x['voided'] else ('待核銷' if is_pending_expense(x) else '已核銷')
+    batch_texts={b['id']:b.get('description') or '' for b in data.get('batches',[]) if b.get('project_id')==project_id}
+    def batch_text(x):return batch_texts.get(x.get('batch_id'),'')
     def expense_sort_key(x):
-        state=expense_state(x);order=0 if state=='待核銷' else (2 if state=='作廢' else 1)
-        return (order,x.get('submitted_date') or '9999-12-31',x.get('id',0))
+        # Registration date first (undated last), then batch description; batch id keeps same-named batches apart.
+        return (x.get('submitted_date') or '9999-12-31',batch_text(x),x.get('batch_id') or 0,x.get('id',0))
     def date_text(value):return (value or '').replace('-','/')
     if include_overall:
         grouped={}
@@ -2364,8 +2366,8 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             if has_codes:headers.insert(0,'預算編號');overall_rows[-1].insert(0,'')
             add('專案經費總表',headers,overall_rows)
         report_expenses=sorted((x for x in expenses if not reconciliation or (not x['voided'] and not is_pending_expense(x))),key=expense_sort_key)
-        expense_headers=['登錄日期','憑證日期','經費類別','單位','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費類別','單位','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註']
-        expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in report_expenses]
+        expense_headers=['登錄日期','憑證日期','經費類別','單位','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費類別','單位','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註']
+        expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x['source'],x['owner'],x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in report_expenses]
         add('核銷彙總',expense_headers,expense_rows)
         transfer_rows=[x for x in transfers if not reconciliation or x.get('status')=='executed']
         transfer_headers,transfer_rows=transfer_record_sheet(transfer_rows)
@@ -2384,11 +2386,15 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             key=(x['source'],x.get('category','') or '未分類',x['subject'])+((item_codes.get(x.get('budget_item_id'),''),) if has_codes else ())
             g=owner_group.setdefault(key,{'budget':0,'incoming':0,'outgoing':0,'confirmed':0,'pending':0,'reserved':0})
             g['pending' if is_pending_expense(x) else 'confirmed']+=round_amount(x['amount'])
-        owner_control_available={(key[0],key[1]):sum(g['budget']-g['confirmed']-g['pending']-g['reserved'] for k,g in owner_group.items() if k[:2]==key[:2]) for key in owner_group}
+        combo_rooms=data.get('cap_rooms',{}).get(str(project_id),{}).get('combo',{})
         def owner_subject_available(source,category,g):
-            subject_available=g['budget']-g['confirmed']-g['pending']-g['reserved']
-            shared=owner_control_available.get((source,category),subject_available)
-            return '共用額度，見小計' if subject_available>shared else subject_available
+            # Show the subject's own figure; the subtotal row carries the shared group room.
+            return g['budget']-g['confirmed']-g['pending']-g['reserved']
+        def group_available(source,category,values):
+            # Same group room the ledger enforces (#191: plans that only cover existing overspend are not held twice).
+            def room_of(name):return combo_rooms.get(json.dumps([owner,source,name],ensure_ascii=False,separators=(',',':')))
+            room=room_of(category) or (room_of('') if category=='未分類' else None)
+            return room['base'] if room else values['budget']-values['confirmed']-values['pending']-values['reserved']
         if reconciliation:
             owner_keys=sorted(owner_group,key=lambda k:sort_group((k,None)))
             owner_rows=[[k[0],k[1],k[2],g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for k in owner_keys for g in (owner_group[k],)]
@@ -2398,7 +2404,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             with_subtotals=[];current=None;subtotal={}
             def flush_subtotal(key,values):
                 if key is None:return
-                available=values['budget']-values['confirmed']-values['pending']-values['reserved']
+                available=group_available(key[0],key[1],values)
                 with_subtotals.append([f'小計（{owner}／{key[0]}／{key[1]}）','','',values['budget'],values['incoming'],values['outgoing'],values['confirmed'],values['pending'],values['budget']-values['confirmed']-values['pending'],available,''])
             for index,row in enumerate(owner_rows):
                 key=(row[0],row[1])
@@ -2427,8 +2433,8 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             if has_codes:headers.insert(0,'預算編號');owner_rows[-1].insert(0,'')
             add(f'{owner[:20]}_經費',headers,owner_rows)
         owner_e=sorted((x for x in expenses if x['owner']==owner and (not reconciliation or (not x['voided'] and not is_pending_expense(x)))),key=expense_sort_key)
-        owner_expense_headers=['登錄日期','憑證日期','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費屬性','預算科目','核銷金額','付款對象','分配金額','備註']
-        owner_expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in owner_e]
+        owner_expense_headers=['登錄日期','憑證日期','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註'] if reconciliation else ['狀態','登錄日期','憑證日期','經費屬性','批次說明','預算科目','核銷金額','付款對象','分配金額','備註']
+        owner_expense_rows=[[date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] if reconciliation else [expense_state(x),date_text(x.get('submitted_date')),date_text(x.get('voucher_date')),x.get('category',''),batch_text(x),x['subject'],round_amount(x['amount']),payee_names(x),payee_amounts(x),x.get('note','')] for x in owner_e]
         add(f'{owner[:20]}_核銷',owner_expense_headers,owner_expense_rows)
         owner_t=[x for x in transfers if x['from_owner']==owner or x['to_owner']==owner]
         owner_t=[x for x in owner_t if not reconciliation or x.get('status')=='executed']
