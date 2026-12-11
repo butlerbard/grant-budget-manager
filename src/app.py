@@ -2338,7 +2338,7 @@ class SheetRows(list):
 def sheet_notes(rows):return list(getattr(rows,'notes',()) or ())
 
 
-EXPORT_NOTES_GENERAL=['帳面餘額：流用後預算扣除已核銷與待核銷後的金額。','可用餘額：帳面餘額再扣除規劃中的流出。']
+EXPORT_NOTES_GENERAL=['帳面餘額：流用後預算扣除已核銷與待核銷後的金額。','可用餘額：帳面餘額再扣除規劃中的流出；已有規劃流用補足的超支不再算負數。']
 EXPORT_NOTES_GENERAL_OWNER=EXPORT_NOTES_GENERAL+['小計列的可用餘額：同一單位、同一經費屬性的科目合計後，扣掉已核銷、待核銷和規劃流出剩下的錢。個別科目比這個多時，以小計列為準。']
 EXPORT_NOTES_RECONCILIATION=['對帳餘額：流用後預算扣除已核銷，不扣待核銷。']
 
@@ -2468,7 +2468,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
         for x in budgets:
             k=(x['source'],x.get('category','') or '未分類',x['subject'])+((x.get('budget_code',''),) if has_codes else ());g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
             for col in ('initial','incoming','outgoing','budget'):g[col]+=round_amount(x.get(col))
-            g['reserved']+=round_amount(x.get('reserved_out') or 0)
+            g['reserved']+=round_amount(x.get('reserved_out') or 0)-round_amount(x.get('covered_in') or 0)
         for x in expenses:
             if x['voided']:continue
             k=(x['source'],x.get('category','') or '未分類',x['subject'])+((item_codes.get(x.get('budget_item_id'),'') ,) if has_codes else ());g=grouped.setdefault(k,{'initial':0,'incoming':0,'outgoing':0,'budget':0,'confirmed':0,'pending':0,'reserved':0})
@@ -2515,7 +2515,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             key=(x['source'],x.get('category','') or '未分類',x['subject'])+((x.get('budget_code',''),) if has_codes else ())
             g=owner_group.setdefault(key,{'budget':0,'incoming':0,'outgoing':0,'confirmed':0,'pending':0,'reserved':0})
             for col in ('budget','incoming','outgoing'):g[col]+=round_amount(x.get(col))
-            g['reserved']+=round_amount(x.get('reserved_out') or 0)
+            g['reserved']+=round_amount(x.get('reserved_out') or 0)-round_amount(x.get('covered_in') or 0)
         for x in expenses:
             if x['voided'] or x['owner']!=owner:continue
             key=(x['source'],x.get('category','') or '未分類',x['subject'])+((item_codes.get(x.get('budget_item_id'),''),) if has_codes else ())
@@ -2529,7 +2529,9 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
             # Same group room the ledger enforces (#191: plans that only cover existing overspend are not held twice).
             def room_of(name):return combo_rooms.get(json.dumps([owner,source,name],ensure_ascii=False,separators=(',',':')))
             room=room_of(category) or (room_of('') if category=='未分類' else None)
-            return room['base'] if room else values['budget']-values['confirmed']-values['pending']-values['reserved']
+            # #196: add back cross-unit plans that only refill this group's overspend, as the subject rows do.
+            refill=sum(round_amount(x.get('covered_cross') or 0) for x in owner_b if x['source']==source and (x.get('category','') or '未分類')==category)
+            return room['base']+refill if room else values['budget']-values['confirmed']-values['pending']-values['reserved']
         if reconciliation:
             owner_keys=sorted(owner_group,key=lambda k:sort_group((k,None)))
             owner_rows=[[k[0],k[1],k[2],g['budget'],g['incoming'],g['outgoing'],g['confirmed'],g['budget']-g['confirmed'],execution_percent(g['confirmed'],g['budget'])] for k in owner_keys for g in (owner_group[k],)]
@@ -2556,7 +2558,7 @@ def build_export_sheets(data, project_id, selected_owners, include_overall, repo
                 else:row.insert(0,owner_keys[data_index][3]);data_index+=1
         owner_sums={k:sum(g[k] for g in owner_group.values()) for k in ('budget','incoming','outgoing','confirmed','pending','reserved')}
         owner_cross_reserved=sum(round_amount(t.get('amount') or 0) for t in transfers if t.get('status')=='planned' and t.get('from_owner')==owner and t.get('to_owner')!=owner and t.get('from_budget_item_id') and round_amount(t.get('amount') or 0)>0)
-        owner_available=owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending']-owner_cross_reserved
+        owner_available=owner_sums['budget']-owner_sums['confirmed']-owner_sums['pending']-owner_cross_reserved+sum(round_amount(x.get('covered_cross') or 0) for x in owner_b)
         if reconciliation:
             owner_rows.append(['單位合計','','',owner_sums['budget'],owner_sums['incoming'],owner_sums['outgoing'],owner_sums['confirmed'],owner_sums['budget']-owner_sums['confirmed'],execution_percent(owner_sums['confirmed'],owner_sums['budget'])])
             headers=['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','對帳餘額','執行率（%）']
@@ -2722,7 +2724,7 @@ def email_report_data(project_id,data=None):
         summary=[]
         for (source,subject),g in sorted(grouped.items()):
             g['balance']=g['budget']-g['confirmed']-g['pending']
-            g['available']=g['balance']-sum(round_amount(x.get('reserved_out') or 0) for x in ub if (x['source'],x['subject'])==(source,subject))
+            g['available']=g['balance']-sum(round_amount(x.get('reserved_out') or 0)-round_amount(x.get('covered_in') or 0) for x in ub if (x['source'],x['subject'])==(source,subject))
             summary.append({'source':source,'subject':subject,**g,'rate':execution_ratio(g['confirmed'],g['budget'])})
         confirmed=sum(x['confirmed'] for x in summary);pending=sum(x['pending'] for x in summary);budget=sum(x['budget'] for x in summary)
         details=[]
@@ -2731,7 +2733,7 @@ def email_report_data(project_id,data=None):
             details.append({'id':x['id'],'submitted_date':x.get('submitted_date') or '', 'voucher_date':x.get('voucher_date') or '', 'state':state,'source':x['source'],'subject':x['subject'],'amount':round_amount(x['amount']),'batch_description':batch.get('description') or '', 'note':x.get('note') or '', 'payees':'；'.join(z['name'] for z in data['payees'].get(str(x['id']),[])), 'payee_amounts':'；'.join(str(round_amount(z['amount'])) for z in data['payees'].get(str(x['id']),[]))})
         details.sort(key=lambda x:(0 if x['state']=='待核銷' else (2 if x['state']=='作廢' else 1),x['submitted_date'] or '9999-12-31',x['id']))
         unit_reserved=sum(round_amount(t.get('amount') or 0) for t in data['transfers'] if t['project_id']==project_id and t.get('status')=='planned' and t.get('from_owner')==unit and t.get('to_owner')!=unit and t.get('from_budget_item_id') and round_amount(t.get('amount') or 0)>0)
-        unit_reports.append({'name':unit,'budget':budget,'confirmed':confirmed,'pending':pending,'book_balance':budget-confirmed-pending,'available':budget-confirmed-pending-unit_reserved,'rate':execution_ratio(confirmed,budget),'summary':summary,'details':details})
+        unit_reports.append({'name':unit,'budget':budget,'confirmed':confirmed,'pending':pending,'book_balance':budget-confirmed-pending,'available':budget-confirmed-pending-unit_reserved+sum(round_amount(x.get('covered_cross') or 0) for x in ub),'rate':execution_ratio(confirmed,budget),'summary':summary,'details':details})
     # Match the project total used by the shared export summary: sum the
     # allocated, flow-adjusted budget rows rather than the project ceiling.
     total_budget=sum(round_amount(x.get('budget')) for x in budgets)

@@ -334,7 +334,43 @@ def totals(db, project_id):
         item['incoming']=round_amount(item['incoming']); item['outgoing']=round_amount(item['outgoing']); item['spent']=round_amount(item['spent'])
         item['reserved_out']=round_amount(item['reserved_out']); item['confirmed_spent']=round_amount(item.get('confirmed_spent',0)); item['pending_spent']=item['spent']-item['confirmed_spent']; item['budget']=round_amount(item['initial'])+item['incoming']-item['outgoing']; item['balance']=item['budget']-item['spent']; item['company_balance']=item['budget']-item['confirmed_spent']; item['available_balance']=item['balance']-item['reserved_out']; item['transfer_room']=item['company_balance']-item['reserved_out']; item['rate']=execution_ratio(item['spent'],item['budget'])
         result.append(item)
+    apply_planned_cover(db,project_id,result)
     return result
+
+
+def apply_planned_cover(db,pid,items):
+    """#196: planned inflow that only fills a subject's existing overspend is credited back to that subject.
+
+    The overspend is already in the book balance and the outflow side already deducts the plan,
+    so without this credit every subtotal counts the same money twice. The credit never lifts a
+    subject above 0. Same-unit plans follow #191; cross-unit plans count only as far as the inflow
+    group's undated expenses, as the ledger allows (#174)."""
+    by_key={(x['source'],x['owner'],x['category'],x['subject']):x for x in items}
+    same={};cross={}
+    for r in db.execute("""SELECT source,from_owner,COALESCE(from_category,'') from_category,
+        TRIM(COALESCE(to_owner,'')) to_owner,TRIM(COALESCE(to_category,'')) to_category,
+        TRIM(COALESCE(to_subject,'')) to_subject,amount FROM transfers WHERE project_id=? AND status='planned'
+        AND from_budget_item_id IS NOT NULL AND amount>0""",(pid,)):
+        if not r['to_owner'] or not r['to_category'] or not r['to_subject']:continue
+        key=(r['source'],r['to_owner'],r['to_category'],r['to_subject'])
+        if r['to_owner']==r['from_owner']:
+            if r['to_category']!=r['from_category']:continue
+            same[key]=same.get(key,0)+round_amount(r['amount'])
+        else:cross[key]=cross.get(key,0)+round_amount(r['amount'])
+    undated=undated_expense_amounts(db,pid)[1] if cross else {}
+    for item in items:item['covered_in']=0;item['covered_cross']=0
+    for key,item in by_key.items():
+        left=max(0,-item['balance'])
+        covered=min(same.get(key,0),left)
+        item['covered_in']=covered
+    for key,item in by_key.items():
+        if key not in cross:continue
+        left=max(0,-item['balance'])-item['covered_in']
+        combo=(item['owner'],item['source'],item['category'])
+        covered=max(0,min(cross[key],left,undated.get(combo,0)))
+        if covered:undated[combo]=undated.get(combo,0)-covered
+        item['covered_cross']=covered;item['covered_in']+=covered
+    for item in items:item['available_balance']=item['balance']-item['reserved_out']+item['covered_in']
 
 def check_ledger_caps(db, pid, scope='all', *, owner=None, source=None, category=None,
                       levels=None, labels=None, detail='', project_limit=None,
