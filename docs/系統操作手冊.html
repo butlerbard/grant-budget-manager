@@ -169,6 +169,7 @@
 <details class="faq"><summary>經費流用變更查不到剛建立的流用？</summary><div>這份報表只列已流用且流用日期在查詢期間內的紀錄。先確認狀態與起訖日期。</div></details>
 <details class="faq"><summary>匯入時顯示欄位名稱錯誤？</summary><div>到 <strong>匯入資料</strong> 下載範本 CSV，照範本欄名整理後重新預覽。匯出報表的欄位可能不同。</div></details>
 <details class="faq"><summary>Email 預覽過，收件人卻沒收到？</summary><div>預覽不會寄出。關閉預覽後按 <span class="ui">確認寄送</span>，再到 <span class="ui">寄送紀錄</span> 看結果。</div></details>
+<details class="faq"><summary>表單有快速鍵嗎？</summary><div><ul><li><kbd>Ctrl</kbd>+<kbd>S</kbd>：儲存</li><li><kbd>Esc</kbd>：關閉表單</li><li><kbd>Enter</kbd>：跳到下一個欄位</li></ul></div></details>
 <h4 id="email-faq">Email 寄送</h4>
 <details class="faq"><summary>找不到應用程式密碼</summary><div>先確認兩步驟驗證已啟用。只用安全金鑰、受公司或學校管理、加入進階保護專案的帳戶可能沒有此功能；洽管理員確認政策。若無法使用，改用管理者允許且支援 SMTP 帳密驗證的郵件服務。本系統沒有 Google 授權登入。參考 <a href="https://support.google.com/accounts/answer/185833?hl=zh-Hant" target="_blank" rel="noopener">Google 帳戶說明</a>。</div></details>
 <details class="faq"><summary>測試時帳號驗證遭拒或密碼錯誤</summary><div>登入帳號與寄件 Email 都填完整 Gmail 地址。重新建立應用程式密碼，在寄件設定重填並儲存；不要填一般登入密碼。</div></details>
@@ -183,7 +184,7 @@
 <tr><td>明細放錯批次</td><td>刪除明細，再到正確批次重建。</td></tr>
 <tr><td>不小心作廢</td><td>到 <span class="ui">作廢</span> 分頁勾選，按 <span class="ui">復原</span>。</td></tr>
 <tr><td>刪錯核銷</td><td>到 <strong>核銷紀錄</strong> → <span class="ui">其他功能</span> → <span class="ui">刪除紀錄</span> 查原內容並重建，或還原備份。</td></tr>
-<tr><td>已流用內容填錯</td><td>按 <span class="ui">編輯</span>；若已鎖定，先 <span class="ui">解鎖</span>。</td></tr>
+<tr><td>已流用內容填錯</td><td>存成已流用後會自動鎖定；先勾選該筆按 <span class="ui">解鎖</span>，再按 <span class="ui">編輯</span> 修改。</td></tr>
 <tr><td>選項名稱打錯</td><td>到 <strong>選項資料</strong> 按 <span class="ui">編輯</span>，相關資料會一起更新。</td></tr>
 <tr><td>還原時選錯檔案</td><td>再次還原 data 資料夾內的經費管理.before-restore.db。</td></tr>
 <tr><td>Email 寄錯人或內容</td><td>郵件無法收回，請另行聯絡收件人。</td></tr>
@@ -203,6 +204,8 @@
 <tr><td>規劃中</td><td>還在等核准的流用，錢還沒移動；流出的金額會先保留，不能拿去花。</td></tr>
 <tr><td>真實執行率</td><td>已核銷 ÷ 這一列的流用後預算。名稱標「占專案總額」時（首頁、總覽卡片、折線圖），改除以專案經費總額，代表整個專案的進度。預算為 0 卻有支出時顯示「超支」。</td></tr>
 <tr><td>預估執行率</td><td>已核銷加待核銷 ÷ 這一列的流用後預算；超過 100% 表示帳面已超支，可用餘額旁有 ⚠️ 代表已有規劃流用補足。名稱標「占專案總額」時（首頁、總覽卡片、折線圖），改除以專案經費總額。預算為 0 卻有支出時顯示「超支」。</td></tr>
+<tr><td>估算母數</td><td>每筆預算明細的可用餘額，負數以 0 計。</td></tr>
+<tr><td>差額</td><td>逐筆加總保費（各明細四捨五入後加總）減整組直接算（母數合計乘倍率後四捨五入），來自四捨五入；兩種金額供自行判斷。</td></tr>
 </tbody></table></div>
 <h3 id="optional-packages"><span>7.2</span>原始碼版選用套件</h3>
 <p>免安裝版已內建 PDF 與 Email 元件。原始碼版需要 Python 3.8 以上；若略過選用套件安裝，PDF 匯出或 Email 寄送無法使用時，重新執行安裝腳本並選擇安裝選用套件。</p>

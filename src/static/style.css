@@ -1,6 +1,6 @@
 /* == 變數與主題 == */
 :root {
-  /* Default palette is the light theme; dark/custom palettes override tokens below. */
+  /* Default palette is the light theme; dark palette overrides tokens below. */
   --ink:#1F2937;
   --muted:#4B5563;
   --line:#DAD3C6;
@@ -795,7 +795,6 @@ select option {
   font-size:var(--fs-xs)
 }
 
-.modal-actions .shortcut-hint { font-size:var(--fs-xs); align-self:center; white-space:nowrap }
 
 .modal-actions input[type=checkbox] {
   width:auto;
@@ -1107,18 +1106,9 @@ select option {
 .table-settings:not(:disabled):hover{border-color:var(--green);color:var(--green)}
 .export-section h3{font-size:var(--fs-md);margin:4px 0 12px;color:var(--ink)}
 .color-field input[type=color]{width:100%;height:42px;padding:4px;cursor:pointer}
-.custom-theme-preview{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px;padding:16px;border:1px solid var(--line);border-radius:10px}
-.custom-theme-preview p{margin:8px 0 14px}
-.custom-theme-preview .preview-action{grid-column:1/-1;justify-self:start;border:0;border-radius:7px;padding:9px 13px;font-weight:600}
 .contrast-warning{color:var(--amber);font-weight:700}
 .contrast-ok{color:var(--success-ink);font-weight:700}
 /* Shared theme-aware controls and personalized brand mark */
-:root[data-theme="custom"] {
-  --hover-surface:color-mix(in srgb,var(--ink) 14%,var(--table-surface));
-  --danger-bg:color-mix(in srgb,var(--red) 12%,var(--paper));
-  --warning-bg:color-mix(in srgb,var(--amber) 14%,var(--paper));
-  --success-ink:color-mix(in srgb,var(--success-base) 70%,var(--ink))
-}
 .brandmark img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .brandmark-emoji-grid{display:grid;grid-template-columns:repeat(6,minmax(42px,1fr));gap:8px;margin-top:12px}
 .brandmark-emoji{min-height:48px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--ink);font-size:23px}
@@ -1165,7 +1155,7 @@ html {
 .list-filters{display:flex;align-items:center;gap:8px;margin:0;padding:0}
 .list-filters input.search{width:min(230px,30vw);min-width:150px}
 .list-filters select{min-width:132px}
-.table-actions-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px;padding:6px 0 0;border:0}
+.table-actions-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px;padding:6px 0 8px;border:0}
 .table-action-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:32px;margin:0;padding:0;border:0}
 .table-action-group>label{display:flex;align-items:center;gap:7px;height:30px;min-height:30px;font-size:var(--fs-sm);line-height:18px}
 .table-actions-row .bulk-toolbar input[type="checkbox"]{width:16px;height:16px;margin:0}
@@ -1220,10 +1210,6 @@ html {
 .list-filters button{padding:7px 11px}
 .table-actions-row.home-table-actions{justify-content:flex-end}
 
-.custom-theme-preview .preview-surface,.custom-theme-preview .preview-table{min-width:0;padding:14px;border:1px solid color-mix(in srgb,var(--ink) 18%,var(--paper));border-radius:8px}
-.custom-theme-preview .preview-surface p{margin:8px 0 0}
-.custom-theme-preview .preview-table{background:var(--table-surface,#FAF8F4)}
-.custom-theme-preview .preview-table div{margin-top:8px;padding:8px;border-radius:5px;background:color-mix(in srgb,var(--table-surface,#FAF8F4) 84%,var(--ink));font-size:var(--fs-sm)}
 
 /* Keep table grids from inheriting content sizing. */
 .table-component{width:100%;max-width:100%;min-width:0;background:var(--table-surface);color:var(--ink)}
@@ -1450,10 +1436,6 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 
 /* == 響應式：850px == */
 @media(max-width:850px) {
-  .modal-actions .shortcut-hint {
-    display:none;
-  }
-
   .top {
     padding:0 12px;
     height:62px;
@@ -1752,10 +1734,6 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
     flex-wrap:wrap;
   }
 
-  .custom-theme-preview {
-    grid-template-columns:1fr;
-  }
-
   .import-wizard-head,.import-wizard-body {
     padding:14px;
   }
@@ -1832,13 +1810,6 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 }
 
 
-/* == 響應式：矮視窗 == */
-@media(max-height:500px) {
-  .modal-actions .shortcut-hint {
-    display:none;
-  }
-}
-
 
 /* == 響應式：減少動畫 == */
 @media(prefers-reduced-motion:reduce) {
@@ -1882,3 +1853,8 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 .term-trigger:focus-visible{outline:2px solid var(--accent,#3467a3);border-radius:2px}
 .term-help-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-inline-start:4px;padding:0;border:1px dashed currentColor;border-radius:50%;background:var(--paper);color:var(--ink);font-size:12px;line-height:1;vertical-align:middle}
 .term-help-box{position:fixed;z-index:var(--z-dropdown);max-width:min(290px,calc(100vw - 24px));padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);box-shadow:0 8px 24px #0003;font-size:13px;line-height:1.55}
+
+/* 說明列點（2026-12-12）：多句說明改列點，較易閱讀 */
+.hint-list{margin:6px 0 10px;padding-left:1.25em;list-style:disc}
+.hint-list li{margin:2px 0}
+.note.hint-list{padding-left:2em}

@@ -911,7 +911,7 @@ def bootstrap():
             row=db.execute("SELECT value FROM app_settings WHERE key=?",(key,)).fetchone()
             try:return json.loads(row[0]) if row else default
             except (TypeError,json.JSONDecodeError):return default
-        data = {'server_session':SERVER_SESSION,'projects':projects,'budgets':[],'cap_rooms':{},'expenses':[],'batches':[],'transfers':[],'payees':{},'rules':[],'applications':[],'subjects':[],'owners':[],'sources':[],'options':{},'optionRows':[],'email_recipients':[],'email_logs':[],'email_config':dict(mail_cfg) if mail_cfg else {},'auto_backup':auto_backup_state(),'settings':{'default_estimate_rate':fnum(setting[0]) if setting else 2.11,'table_alignments':setting_json('table_alignments',{}),'custom_theme':setting_json('custom_theme_palette',{}),'theme_choice':setting_json('theme_choice',None)}}
+        data = {'server_session':SERVER_SESSION,'projects':projects,'budgets':[],'cap_rooms':{},'expenses':[],'batches':[],'transfers':[],'payees':{},'rules':[],'applications':[],'subjects':[],'owners':[],'sources':[],'options':{},'optionRows':[],'email_recipients':[],'email_logs':[],'email_config':dict(mail_cfg) if mail_cfg else {},'auto_backup':auto_backup_state(),'settings':{'default_estimate_rate':fnum(setting[0]) if setting else 2.11,'table_alignments':setting_json('table_alignments',{}),'theme_choice':setting_json('theme_choice',None)}}
         if mail_cfg:
             data['email_config']['credential_saved']=smtp_credential_saved(mail_cfg['username'] or mail_cfg['sender_email'])
         for rec in db.execute("SELECT r.*,u.name AS unit_name FROM email_recipients r LEFT JOIN units u ON u.id=r.unit_id ORDER BY r.project_id,r.role,r.name"):
@@ -1268,6 +1268,8 @@ def save_transfer(db,a,check_only=False):
         db.execute("UPDATE transfers SET date=?,source=?,from_owner=?,from_subject=?,from_category=?,to_owner=?,to_subject=?,to_category=?,status=?,amount=?,note=?,from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(v['date'],v['source'],v['from_owner'],v['from_subject'],v['from_category'],v['to_owner'],v['to_subject'],v['to_category'],status,amount,v['note'],from_id,to_id,int(v['id'])))
     else:
         db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,status,amount,note,locked,from_budget_item_id,to_budget_item_id) VALUES(?,?,?,?,?,?,?,?,?,?,?, ?,0,?,?)",(pid,v['date'],v['source'],v['from_owner'],v['from_subject'],v['from_category'],v['to_owner'],v['to_subject'],v['to_category'],status,amount,v['note'],from_id,to_id))
+    # 第 203 項：存成已流用自動鎖定（改錯先解鎖）；規劃中不鎖。
+    if status=='executed':db.execute('UPDATE transfers SET locked=1 WHERE id=?',(int(v['id']) if v.get('id') else db.execute('SELECT last_insert_rowid()').fetchone()[0],))
     loss=planned_inbound_loss(db,pid,inbound_before,'修改') if old else None
     if loss:raise loss
     validate_ledger_caps(db,pid)
@@ -1566,13 +1568,8 @@ def apply_action(a):
             db.execute("INSERT INTO app_settings(key,value) VALUES('brandmark',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(value,ensure_ascii=False),));return {'ok':True}
         if op=='theme_choice_save':
             theme=str(a.get('theme') or '')
-            if theme not in ('light','dark','custom'):raise ValueError('不支援的主題')
+            if theme not in ('light','dark'):raise ValueError('不支援的主題')
             db.execute("INSERT INTO app_settings(key,value) VALUES('theme_choice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(theme),));return {'ok':True}
-        if op=='custom_theme_save':
-            palette=a.get('palette') or {}; keys=('canvas','paper','table','ink','accent')
-            if any(not re.fullmatch(r'#[0-9a-fA-F]{6}',str(palette.get(k,''))) for k in keys):raise ValueError('請為頁面、面板、表格、文字與重點色選擇有效色彩')
-            db.execute("INSERT INTO app_settings(key,value) VALUES('custom_theme_palette',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps({k:str(palette[k]).upper() for k in keys}),))
-            db.execute("INSERT INTO app_settings(key,value) VALUES('theme_choice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps('custom'),));return {'ok':True}
         if op=='table_alignments_save':
             alignments=a.get('alignments') or {}
             if not isinstance(alignments,dict) or len(json.dumps(alignments,ensure_ascii=False))>200_000:raise ValueError('表格對齊設定格式不正確')
@@ -1819,7 +1816,7 @@ def apply_action(a):
                         source=next((x for x in totals(db,pid) if (x['source'],x['owner'],x['subject'],x['category'])==(row['source'],row['from_owner'],row['from_subject'],row['from_category'])),None)
                         if not source:raise ValueError('找不到流出預算明細')
                         key=(row['source'],row['to_owner'],row['to_subject'],row['to_category']);target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,*key)).fetchone()
-                        db.execute("UPDATE transfers SET status='executed',from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(source['id'],target['id'],row['id']))
+                        db.execute("UPDATE transfers SET status='executed',locked=1,from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(source['id'],target['id'],row['id']))
                         after=next(x for x in totals(db,pid) if x['id']==source['id'])
                         if after['company_balance']<0:raise ValueError(f"科目「{row['from_subject']}」扣掉已核銷後不夠用，還差 {abs(after['company_balance']):,} 元")
                     except ValueError as e:
@@ -1862,7 +1859,7 @@ def apply_action(a):
             for row in rows:
                 source=next(x for x in totals(db,pid) if (x['source'],x['owner'],x['subject'],x['category'])==(row['source'],row['from_owner'],row['from_subject'],row['from_category']))
                 target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,row['source'],row['to_owner'],row['to_subject'],row['to_category'])).fetchone()
-                db.execute("UPDATE transfers SET status='executed',from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(source['id'],target['id'],row['id']))
+                db.execute("UPDATE transfers SET status='executed',locked=1,from_budget_item_id=?,to_budget_item_id=? WHERE id=?",(source['id'],target['id'],row['id']))
             validate_ledger_caps(db,pid);validate_reserved_funding(db,pid)
             return {'ok':True,'count':len(rows),'skipped_count':skipped_count}
         if op=='transfer_bulk_plan':
@@ -2203,7 +2200,7 @@ def apply_action(a):
                     db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,0)",(pid,r['source'],r['to_owner'],r['to_subject'],r['to_category']))
                     created_budget_count+=1
                     target=db.execute("SELECT id FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,r['source'],r['to_owner'],r['to_subject'],r['to_category'])).fetchone()
-                db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,from_budget_item_id,to_budget_item_id,amount,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(pid,transfer_date,r['source'],r['from_owner'],r['from_subject'],r['from_category'],r['to_owner'],r['to_subject'],r['to_category'],out['id'],target['id'],amount,str(r.get('note') or '').strip()))
+                db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,from_budget_item_id,to_budget_item_id,amount,note,locked) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)",(pid,transfer_date,r['source'],r['from_owner'],r['from_subject'],r['from_category'],r['to_owner'],r['to_subject'],r['to_category'],out['id'],target['id'],amount,str(r.get('note') or '').strip()))
             validate_ledger_caps(db,pid)
             validate_reserved_funding(db,pid)
             return {'ok':True,'count':len(rows),'created_budget_count':created_budget_count}
