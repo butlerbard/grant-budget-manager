@@ -305,8 +305,10 @@ def ledger_cap_balances(db,pid):
 
 def validate_reserved_funding(db,pid):
     for item in totals(db,pid):
-        if item['reserved_out']>0 and item['reserved_out']>item['company_balance']:
-            raise LedgerCapError(f'科目「{item["subject"]}」的對帳餘額',item['reserved_out']-item['company_balance'],'請先調整規劃流用。',problem='不足以保留規劃流出')
+        # 審查修正（2026-12-12）：登錄日期在未來、日期完整的核銷，到期就會變成已核銷；先一併扣除，避免到期後吃掉規劃流出保留的錢。
+        room=item['company_balance']-round_amount(item.get('scheduled_spent') or 0)
+        if item['reserved_out']>0 and item['reserved_out']>room:
+            raise LedgerCapError(f'科目「{item["subject"]}」扣掉已核銷後',item['reserved_out']-room,'請先調整規劃流用，或確認未來登錄日期的核銷。',problem='不足以保留規劃流出')
 
 
 def execution_ratio(spent,budget):
@@ -320,7 +322,8 @@ def totals(db, project_id):
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='executed'),0) AS outgoing,
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='planned'),0) AS reserved_out,
         COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.budget_item_id=b.id AND e.voided=0),0) AS spent,
-        COALESCE((SELECT SUM(e.amount) FROM expenses e JOIN reimbursement_batches rb ON rb.id=e.batch_id WHERE e.budget_item_id=b.id AND e.voided=0 AND rb.submitted_date<>'' AND date(rb.submitted_date)=rb.submitted_date AND rb.submitted_date<=date('now','localtime') AND e.voucher_date<>'' AND date(e.voucher_date)=e.voucher_date),0) AS confirmed_spent
+        COALESCE((SELECT SUM(e.amount) FROM expenses e JOIN reimbursement_batches rb ON rb.id=e.batch_id WHERE e.budget_item_id=b.id AND e.voided=0 AND rb.submitted_date<>'' AND date(rb.submitted_date)=rb.submitted_date AND rb.submitted_date<=date('now','localtime') AND e.voucher_date<>'' AND date(e.voucher_date)=e.voucher_date),0) AS confirmed_spent,
+        COALESCE((SELECT SUM(e.amount) FROM expenses e JOIN reimbursement_batches rb ON rb.id=e.batch_id WHERE e.budget_item_id=b.id AND e.voided=0 AND rb.submitted_date<>'' AND date(rb.submitted_date)=rb.submitted_date AND rb.submitted_date>date('now','localtime') AND e.voucher_date<>'' AND date(e.voucher_date)=e.voucher_date),0) AS scheduled_spent
       FROM budget_items b
       LEFT JOIN funding_sources fs ON fs.id=b.funding_source_id
       LEFT JOIN units u ON u.id=b.unit_id
