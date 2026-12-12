@@ -34,3 +34,9 @@
 ## 資料提醒
 
 請定期下載資料庫備份。還原會完整取代目前資料；系統運作時不要以其他程式直接修改資料庫。資料庫位於 `data/經費管理.db`。
+
+## 授權
+
+本系統採 [MIT ＋ Commons Clause](LICENSE) 授權：可免費使用、修改、轉送，個人、學校、機關、公司內部使用皆可；不得販售本系統，或以本系統為主要價值收費提供產品或服務。本系統依現狀提供，不提供任何保證，報表送出前請自行核對。
+
+資料只存在使用者電腦的資料庫，不會傳給開發者。最新版本請見 [Releases](https://github.com/butlerbard/grant-budget-manager/releases)，問題回報請用 [Issues](https://github.com/butlerbard/grant-budget-manager/issues)。

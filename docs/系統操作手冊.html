@@ -41,6 +41,7 @@
 <li><a href="#appendix"><span>7</span>附錄</a></li>
 <li class="toc-sub"><a href="#glossary"><span>7.1</span>名詞速查</a></li>
 <li class="toc-sub"><a href="#optional-packages"><span>7.2</span>原始碼版選用套件</a></li>
+<li class="toc-sub"><a href="#about"><span>7.3</span>關於與授權</a></li>
 </ol></nav>
 <main id="main" tabindex="-1">
 <header class="doc-head"><span class="tag">操作手冊</span><h1>經費管理系統操作手冊</h1>
@@ -198,13 +199,15 @@
 <tr><td>待核銷</td><td>日期還沒填齊，或登錄日期還沒到的支出。還沒完成核銷，但會先占用額度。</td></tr>
 <tr><td>帳面餘額</td><td>預算扣掉已核銷和待核銷，也就是實際花費後還剩多少；還沒執行的規劃流用不算在內。</td></tr>
 <tr><td>可用餘額</td><td>這個科目還能花多少：預算扣掉已核銷、待核銷和規劃中的流出；已有規劃流用補足的超支不再算負數。實際上限以表單提示為準。</td></tr>
-<tr><td>執行率（含待核銷）</td><td>已核銷加待核銷，占這一列流用後預算的比例（專案合計以專案經費總額計）；超過 100% 表示帳面已超支。標「待流用補足」代表超支已有規劃流用補足，等流用完成。</td></tr>
+<tr><td>執行率（含待核銷）</td><td>已核銷加待核銷，占這一列流用後預算的比例（專案合計以專案經費總額計）；超過 100% 表示帳面已超支；若可用餘額旁有 ⚠️，代表超支已有規劃流用補足，等流用完成。</td></tr>
 <tr><td>規劃中</td><td>還在等核准的流用，錢還沒移動；流出的金額會先保留，不能拿去花。</td></tr>
 <tr><td>真實執行率</td><td>已核銷金額 ÷ 專案經費總額；顯示已完成核銷的使用比例。</td></tr>
 <tr><td>預估執行率</td><td>已核銷與待核銷金額合計 ÷ 專案經費總額；顯示把待核銷算進去後的使用比例。</td></tr>
 </tbody></table></div>
 <h3 id="optional-packages"><span>7.2</span>原始碼版選用套件</h3>
 <p>免安裝版已內建 PDF 與 Email 元件。原始碼版需要 Python 3.8 以上；若略過選用套件安裝，PDF 匯出或 Email 寄送無法使用時，重新執行安裝腳本並選擇安裝選用套件。</p>
+<h3 id="about"><span>7.3</span>關於與授權</h3>
+<ul><li>資料只存在這台電腦的資料庫（data 資料夾），不會傳給開發者；只有在 Email報表 按下寄送時，才會用你設定的寄信帳號寄出。</li><li>本系統依現狀提供，不保證計算完全無誤；報表送出前請自行核對，並定期下載資料庫備份。</li><li>授權為 MIT ＋ Commons Clause：可免費使用、修改、轉送，個人、學校、機關、公司內部使用皆可；不得販售本系統，或以本系統為主要價值收費。完整條款見程式資料夾的 LICENSE 檔。</li><li>免安裝版附帶 Python、reportlab、Pillow、pypdf、keyring 等開放原始碼套件，各依其授權提供。</li><li>最新版本：<a href="https://github.com/butlerbard/grant-budget-manager/releases">GitHub Releases</a>；問題回報：<a href="https://github.com/butlerbard/grant-budget-manager/issues">GitHub Issues</a>。系統右上角的 <span class="ui">關於</span> 也可查看這些資訊。</li></ul>
 </section>
 <footer class="footer">完整操作細節另見 <a href="系統操作手冊.md">Markdown 版</a>，供 AI 工具讀取。</footer>
 </main></div>

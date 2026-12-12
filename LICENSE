@@ -1,0 +1,69 @@
+"Commons Clause" License Condition v1.0
+
+The Software is provided to you by the Licensor under the License, as defined
+below, subject to the following condition.
+
+Without limiting other conditions in the License, the grant of rights under the
+License will not include, and the License does not grant to you, the right to
+Sell the Software.
+
+For purposes of the foregoing, "Sell" means practicing any or all of the rights
+granted to you under the License to provide to third parties, for a fee or other
+consideration (including without limitation fees for hosting or consulting/
+support services related to the Software), a product or service whose value
+derives, entirely or substantially, from the functionality of the Software. Any
+license notice or attribution required by the License must also include this
+Commons Clause License Condition notice.
+
+Software: grant-budget-manager (專案經費管理系統)
+License: MIT
+Licensor: butlerbard
+
+---------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 butlerbard
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---------------------------------------------------------------------------
+
+中文摘要（僅供參考，以上英文條款為準）
+
+- 可以免費使用、複製、修改及轉送本軟體，個人、學校、機關、公司內部使用皆可。
+- 不得販售本軟體，或以本軟體為主要價值收費提供產品或服務（包含收費代管、
+  代裝或技術支援）。
+- 轉送或修改後散布時，須保留上述版權聲明、MIT 授權文字及 Commons Clause 條件。
+- 本軟體依現狀提供，不提供任何保證；報表送出前請自行核對，作者不負任何賠償責任。
+
+---------------------------------------------------------------------------
+
+Third-party software bundled in the portable package
+免安裝版附帶的第三方軟體（各自依其授權條款提供，授權全文見 runtime 資料夾內
+LICENSE.txt 及 site-packages 內各套件的 *.dist-info 資料夾）
+
+- Python 3.13 embeddable runtime — Python Software Foundation License
+- reportlab — BSD License
+- Pillow — MIT-CMU (HPND) License
+- pypdf — BSD 3-Clause License
+- keyring, jaraco.classes, jaraco.context, jaraco.functools — MIT License
+- more-itertools — MIT License
+- pywin32-ctypes — BSD 3-Clause License
+- charset-normalizer — MIT License
