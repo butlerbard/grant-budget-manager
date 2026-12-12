@@ -290,9 +290,6 @@ BASE_SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS budget_attributes(
           id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
           name TEXT NOT NULL, UNIQUE(project_id,name));
-        CREATE TABLE IF NOT EXISTS project_notes(
-          project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-          content TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS email_smtp_settings(
           id INTEGER PRIMARY KEY CHECK(id=1), host TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 587,
@@ -542,6 +539,8 @@ MIGRATIONS = {1: migrate_0_to_1, 2: migrate_1_to_2}
 
 def ensure_schema(db):
     execute_schema_sql(db, BASE_SCHEMA_SQL)
+    # 專案總覽筆記區已移除（2026-12-12，使用者決定）：舊資料庫或舊備份的筆記資料表在啟動時刪除；不升資料版本，退回舊版程式時會自行補建空表。
+    db.execute('DROP TABLE IF EXISTS project_notes')
     execute_schema_sql(db, EMAIL_TRIGGER_SQL)
     execute_schema_sql(db, LEDGER_TRIGGER_SQL)
     db.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('default_estimate_rate','2.11')")
@@ -910,7 +909,7 @@ def bootstrap():
             row=db.execute("SELECT value FROM app_settings WHERE key=?",(key,)).fetchone()
             try:return json.loads(row[0]) if row else default
             except (TypeError,json.JSONDecodeError):return default
-        data = {'server_session':SERVER_SESSION,'projects':projects,'budgets':[],'cap_rooms':{},'expenses':[],'batches':[],'project_notes':{},'transfers':[],'payees':{},'rules':[],'applications':[],'subjects':[],'owners':[],'sources':[],'options':{},'optionRows':[],'email_recipients':[],'email_logs':[],'email_config':dict(mail_cfg) if mail_cfg else {},'auto_backup':auto_backup_state(),'settings':{'default_estimate_rate':fnum(setting[0]) if setting else 2.11,'table_alignments':setting_json('table_alignments',{}),'custom_theme':setting_json('custom_theme_palette',{}),'theme_choice':setting_json('theme_choice',None)}}
+        data = {'server_session':SERVER_SESSION,'projects':projects,'budgets':[],'cap_rooms':{},'expenses':[],'batches':[],'transfers':[],'payees':{},'rules':[],'applications':[],'subjects':[],'owners':[],'sources':[],'options':{},'optionRows':[],'email_recipients':[],'email_logs':[],'email_config':dict(mail_cfg) if mail_cfg else {},'auto_backup':auto_backup_state(),'settings':{'default_estimate_rate':fnum(setting[0]) if setting else 2.11,'table_alignments':setting_json('table_alignments',{}),'custom_theme':setting_json('custom_theme_palette',{}),'theme_choice':setting_json('theme_choice',None)}}
         if mail_cfg:
             data['email_config']['credential_saved']=smtp_credential_saved(mail_cfg['username'] or mail_cfg['sender_email'])
         for rec in db.execute("SELECT r.*,u.name AS unit_name FROM email_recipients r LEFT JOIN units u ON u.id=r.unit_id ORDER BY r.project_id,r.role,r.name"):
@@ -928,8 +927,6 @@ def bootstrap():
             batches=[dict(r) for r in db.execute("SELECT * FROM reimbursement_batches WHERE project_id=? ORDER BY id DESC",(pid,))]
             data['batches'] += batches
             batch_dates={x['id']:x.get('submitted_date') or '' for x in batches}
-            note=db.execute("SELECT content FROM project_notes WHERE project_id=?",(pid,)).fetchone()
-            data['project_notes'][str(pid)]=note['content'] if note else ''
             exps=[dict(r) for r in db.execute("SELECT * FROM expenses WHERE project_id=? ORDER BY id DESC",(pid,))]
             for e in exps:
                 e['submitted_date']=batch_dates.get(e.get('batch_id'),'')
@@ -1544,10 +1541,6 @@ def apply_action(a):
             pid=int(a['project_id']);require_project(db,pid);ids=list(dict.fromkeys(int(x) for x in a.get('ids',[])))
             if not ids:raise ValueError('請先勾選預算明細')
             delete_with_impact(db,pid,'budget',ids);return {'ok':True,'count':len(ids)}
-        if op=='project_note_save':
-            pid=int(a['project_id']);require_project(db,pid);content=str(a.get('content') or '')
-            db.execute("INSERT INTO project_notes(project_id,content,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(project_id) DO UPDATE SET content=excluded.content,updated_at=CURRENT_TIMESTAMP",(pid,content))
-            return {'ok':True}
         if op=='theme_background_save':
             value=str(a.get('data') or '')
             if value and (not value.startswith('data:image/jpeg;base64,') or len(value)>2_500_000):raise ValueError('主題背景需為 JPEG，且圖片請控制在約 1.8 MB 內')
