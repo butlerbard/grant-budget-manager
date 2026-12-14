@@ -1,0 +1,7 @@
+playwright>=1.50,<2
+Pillow>=11,<14
+openpyxl>=3.1,<4
+pypdf>=5,<8
+reportlab>=4.2,<6
+keyring>=25,<27
+aiosmtpd>=1.4.6,<2
