@@ -45,7 +45,7 @@ EMAIL_JOBS_LOCK = threading.Lock()
 AUTO_BACKUP_ERROR = ''
 AUTO_BACKUP_FAILED_MESSAGE = '自動備份失敗，這次操作未執行。請確認硬碟空間後再試。'
 AUTO_BACKUP_LOCK = threading.Lock()
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 STARTUP_ERROR = None
 AUTO_BACKUP_NAME = re.compile(r'^經費管理_(\d{8})-(\d{6})_(每日|升級前_v\d+至v\d+|操作前_(?:還原前|刪除專案|(?:匯入預算|匯入核銷|匯入流用|刪除預算|刪除核銷|刪除批次|刪除流用|刪除保費規則|刪除選項|刪除收件人|刪除寄送紀錄)\d+筆))(?:-([2-9]|[1-9]\d+))?\.db$')
 
@@ -230,7 +230,7 @@ BASE_SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS budget_items(
           id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
           source TEXT NOT NULL, owner TEXT NOT NULL, subject TEXT NOT NULL, category TEXT DEFAULT '',
-          initial REAL NOT NULL DEFAULT 0, budget_code TEXT NOT NULL DEFAULT '',
+          initial REAL NOT NULL DEFAULT 0,
           funding_source_id INTEGER REFERENCES funding_sources(id) ON DELETE RESTRICT,
           unit_id INTEGER REFERENCES units(id) ON DELETE RESTRICT,
           budget_subject_id INTEGER REFERENCES budget_subjects(id) ON DELETE RESTRICT,
@@ -290,6 +290,16 @@ BASE_SCHEMA_SQL = """
         CREATE TABLE IF NOT EXISTS budget_attributes(
           id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
           name TEXT NOT NULL, UNIQUE(project_id,name));
+        -- #205: one budget code per source + attribute + subject, shared by every unit.
+        -- Only filled codes are stored; triggers drop a code once no budget item uses its combination.
+        CREATE TABLE IF NOT EXISTS budget_codes(
+          id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          funding_source_id INTEGER NOT NULL REFERENCES funding_sources(id) ON DELETE CASCADE,
+          budget_attribute_id INTEGER NOT NULL REFERENCES budget_attributes(id) ON DELETE CASCADE,
+          budget_subject_id INTEGER NOT NULL REFERENCES budget_subjects(id) ON DELETE CASCADE,
+          code TEXT NOT NULL COLLATE NOCASE CHECK(code<>'' AND length(code)<=50),
+          UNIQUE(project_id,funding_source_id,budget_attribute_id,budget_subject_id),
+          UNIQUE(project_id,code));
         CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS email_smtp_settings(
           id INTEGER PRIMARY KEY CHECK(id=1), host TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 587,
@@ -369,6 +379,18 @@ LEDGER_TRIGGER_SQL = """
           SELECT CASE WHEN NEW.unit_id IS NULL OR NOT EXISTS(SELECT 1 FROM units WHERE id=NEW.unit_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'單位 ID 不屬於此專案') END;
           SELECT CASE WHEN NEW.budget_subject_id IS NULL OR NOT EXISTS(SELECT 1 FROM budget_subjects WHERE id=NEW.budget_subject_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'預算科目 ID 不屬於此專案') END;
           SELECT CASE WHEN NEW.budget_attribute_id IS NULL OR NOT EXISTS(SELECT 1 FROM budget_attributes WHERE id=NEW.budget_attribute_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'經費屬性 ID 不屬於此專案') END;
+        END;
+        CREATE TRIGGER IF NOT EXISTS budget_code_orphan_delete AFTER DELETE ON budget_items BEGIN
+          DELETE FROM budget_codes WHERE project_id=OLD.project_id AND funding_source_id IS OLD.funding_source_id
+            AND budget_attribute_id IS OLD.budget_attribute_id AND budget_subject_id IS OLD.budget_subject_id
+            AND NOT EXISTS(SELECT 1 FROM budget_items b WHERE b.project_id=OLD.project_id AND b.funding_source_id=OLD.funding_source_id
+              AND b.budget_attribute_id=OLD.budget_attribute_id AND b.budget_subject_id=OLD.budget_subject_id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS budget_code_orphan_update AFTER UPDATE OF project_id,funding_source_id,budget_attribute_id,budget_subject_id ON budget_items BEGIN
+          DELETE FROM budget_codes WHERE project_id=OLD.project_id AND funding_source_id IS OLD.funding_source_id
+            AND budget_attribute_id IS OLD.budget_attribute_id AND budget_subject_id IS OLD.budget_subject_id
+            AND NOT EXISTS(SELECT 1 FROM budget_items b WHERE b.project_id=OLD.project_id AND b.funding_source_id=OLD.funding_source_id
+              AND b.budget_attribute_id=OLD.budget_attribute_id AND b.budget_subject_id=OLD.budget_subject_id);
         END;
         CREATE TRIGGER IF NOT EXISTS expense_budget_item_id AFTER INSERT ON expenses BEGIN
           SELECT CASE WHEN NEW.batch_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reimbursement_batches WHERE id=NEW.batch_id AND project_id=NEW.project_id) THEN RAISE(ABORT,'核銷批次不屬於此專案') END;
@@ -534,7 +556,122 @@ def migrate_1_to_2(db):
                        (json.dumps({'current':new_identity,'previous':old_identity},ensure_ascii=False),))
 
 
-MIGRATIONS = {1: migrate_0_to_1, 2: migrate_1_to_2}
+def migrate_2_to_3(db):
+    """#205: move budget codes from each budget item to one shared row per source + attribute + subject.
+
+    A combination whose units carry different codes, or a code used by more than one combination
+    (case-insensitive), is not guessed: it is left unset and listed in app_settings for the record."""
+    execute_schema_sql(db, BASE_SCHEMA_SQL)
+    if 'budget_code' not in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')}:return
+    codes={}
+    for row in db.execute("""SELECT project_id,funding_source_id,budget_attribute_id,budget_subject_id,source,category,subject,budget_code
+        FROM budget_items WHERE TRIM(budget_code)<>'' ORDER BY id"""):
+        code=fold_halfwidth(row['budget_code']).strip()
+        key=(row['project_id'],row['funding_source_id'],row['budget_attribute_id'],row['budget_subject_id'])
+        entry=codes.setdefault(key,{'codes':set(),'label':f"{row['source']}／{row['category']}／{row['subject']}"})
+        entry['codes'].add(code)
+    def own_reason(key,entry):
+        if len(entry['codes'])>1:return '各單位編號不同'
+        if None in key:return '缺少類別、屬性或科目對應'
+        if len(next(iter(entry['codes'])))>50:return '編號超過 50 字'
+        return ''
+    owners={}
+    for key,entry in codes.items():
+        if not own_reason(key,entry):owners.setdefault((key[0],next(iter(entry['codes'])).casefold()),[]).append(key)
+    skipped=[]
+    for key,entry in sorted(codes.items(),key=lambda item:(item[0][0],item[1]['label'])):
+        code=sorted(entry['codes'])[0]
+        reason=own_reason(key,entry) or ('編號與其他科目重複' if len(owners[(key[0],code.casefold())])>1 else '')
+        if reason:
+            skipped.append({'project_id':key[0],'combo':entry['label'],'codes':sorted(entry['codes']),'reason':reason});continue
+        db.execute('INSERT INTO budget_codes(project_id,funding_source_id,budget_attribute_id,budget_subject_id,code) VALUES(?,?,?,?,?)',(*key,code))
+    db.execute("INSERT INTO app_settings(key,value) VALUES('schema_v3_skipped_budget_codes',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (json.dumps(skipped,ensure_ascii=False),))
+    db.execute('ALTER TABLE budget_items DROP COLUMN budget_code')
+
+
+MIGRATIONS = {1: migrate_0_to_1, 2: migrate_1_to_2, 3: migrate_2_to_3}
+
+
+def budget_combo_ids(db, pid, source, category, subject):
+    row=db.execute("""SELECT fs.id AS funding_source_id,ba.id AS budget_attribute_id,bs.id AS budget_subject_id
+        FROM funding_sources fs,budget_attributes ba,budget_subjects bs
+        WHERE fs.project_id=? AND fs.name=? AND ba.project_id=? AND ba.name=? AND bs.project_id=? AND bs.name=?""",
+        (pid,source,pid,category,pid,subject)).fetchone()
+    return (row['funding_source_id'],row['budget_attribute_id'],row['budget_subject_id']) if row else None
+
+
+def budget_code_for(db, pid, ids):
+    row=db.execute('SELECT code FROM budget_codes WHERE project_id=? AND funding_source_id=? AND budget_attribute_id=? AND budget_subject_id=?',(pid,*ids)).fetchone() if ids else None
+    return row['code'] if row else ''
+
+
+def budget_code_owner(db, pid, code, ids=None):
+    """Return the 'source／category／subject' label of another combination already using code, or ''."""
+    row=db.execute("""SELECT fs.name AS source,ba.name AS category,bs.name AS subject,bc.funding_source_id,bc.budget_attribute_id,bc.budget_subject_id
+        FROM budget_codes bc JOIN funding_sources fs ON fs.id=bc.funding_source_id JOIN budget_attributes ba ON ba.id=bc.budget_attribute_id
+        JOIN budget_subjects bs ON bs.id=bc.budget_subject_id WHERE bc.project_id=? AND bc.code=?""",(pid,code)).fetchone()
+    if not row or (ids and (row['funding_source_id'],row['budget_attribute_id'],row['budget_subject_id'])==tuple(ids)):return ''
+    return f"{row['source']}／{row['category']}／{row['subject']}"
+
+
+def budget_code_import_plan(db, pid, entries, replace):
+    """#205: check the 預算編號 column of a budget import against the shared code per source + attribute + subject.
+
+    entries: (source, category, subject, code, row label). A blank code changes nothing.
+    Returns (changes {combo: code}, errors, counts) so the preview and the import apply the same rules."""
+    existing={} if replace else {(r['source'],r['category'],r['subject']):r['code'] for r in db.execute("""SELECT fs.name AS source,ba.name AS category,bs.name AS subject,bc.code
+        FROM budget_codes bc JOIN funding_sources fs ON fs.id=bc.funding_source_id JOIN budget_attributes ba ON ba.id=bc.budget_attribute_id
+        JOIN budget_subjects bs ON bs.id=bc.budget_subject_id WHERE bc.project_id=?""",(pid,))}
+    wanted={};errors=[]
+    for source,category,subject,code,label in entries:
+        if code:wanted.setdefault((source,category,subject),[]).append((code,label))
+    final=dict(existing);changes={};labels={}
+    for key,items in wanted.items():
+        labels[key]='、'.join(label for _,label in items)
+        codes=sorted({code for code,_ in items})
+        if len({code.casefold() for code in codes})>1:
+            errors.append(f"{labels[key]}：{'／'.join(key)} 的預算編號不一致（{'、'.join(codes)}）。同一科目各單位共用一個編號，請填相同編號。");continue
+        if existing.get(key,'')!=codes[0]:changes[key]=codes[0]
+        final[key]=codes[0]
+    by_code={}
+    for key,code in final.items():by_code.setdefault(code.casefold(),[]).append(key)
+    for keys in by_code.values():
+        if len(keys)<2:continue
+        for key in keys:
+            if key in changes:
+                other=next(item for item in keys if item!=key)
+                errors.append(f"{labels[key]}：「{final[key]}」已用於 {'／'.join(other)}，同一個編號只能對應一個科目。")
+    counts={'code_new_count':sum(1 for key in changes if not existing.get(key)),'code_changed_count':sum(1 for key in changes if existing.get(key))}
+    return changes,errors,counts
+
+
+def apply_budget_code_changes(db, pid, changes):
+    resolved=[]
+    for key,code in changes.items():
+        ids=budget_combo_ids(db,pid,*key)
+        if not ids:raise ValueError(f"找不到 {'／'.join(key)} 的選項，預算編號未寫入。")
+        resolved.append((ids,code))
+    # Clear first so codes can move between combinations in one import without tripping the unique index.
+    for ids,_ in resolved:db.execute('DELETE FROM budget_codes WHERE project_id=? AND funding_source_id=? AND budget_attribute_id=? AND budget_subject_id=?',(pid,*ids))
+    for ids,code in resolved:db.execute('INSERT INTO budget_codes(project_id,funding_source_id,budget_attribute_id,budget_subject_id,code) VALUES(?,?,?,?,?)',(pid,*ids,code))
+
+
+def clean_budget_code(value, label='預算編號'):
+    code=fold_halfwidth(value).strip()
+    if len(code)>50:raise ValueError(f'{label}最多 50 字')
+    return code
+
+
+def set_budget_code(db, pid, ids, code):
+    """Set (or clear with '') the shared code of one combination; refuses a code another combination uses."""
+    if code:
+        other=budget_code_owner(db,pid,code,ids)
+        if other:raise ValueError(f'「{code}」已用於 {other}，請改用其他編號。')
+        db.execute("""INSERT INTO budget_codes(project_id,funding_source_id,budget_attribute_id,budget_subject_id,code) VALUES(?,?,?,?,?)
+            ON CONFLICT(project_id,funding_source_id,budget_attribute_id,budget_subject_id) DO UPDATE SET code=excluded.code""",(pid,*ids,code))
+    else:
+        db.execute('DELETE FROM budget_codes WHERE project_id=? AND funding_source_id=? AND budget_attribute_id=? AND budget_subject_id=?',(pid,*ids))
 
 
 def ensure_schema(db):
@@ -873,10 +1010,10 @@ def execution_label(ratio):
 
 def flow_change_report(db, project_id, start, end, include_category=False, split_codes=False):
     if not start or not end or end < start: raise ValueError('請輸入有效的流用日期範圍')
-    has_codes=include_category and split_codes and bool(db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND budget_code<>'' LIMIT 1",(project_id,)).fetchone())
+    # #205: a code belongs to source + attribute + subject, so it labels the group instead of splitting it.
+    has_codes=include_category and split_codes and bool(db.execute("SELECT 1 FROM budget_codes WHERE project_id=? LIMIT 1",(project_id,)).fetchone())
     if include_category:
-        code_select=',b.budget_code' if has_codes else ''
-        groups=db.execute(f"""SELECT b.funding_source_id,b.budget_subject_id,b.budget_attribute_id,fs.name AS source,bs.name AS subject,ba.name AS category{code_select} FROM budget_items b JOIN funding_sources fs ON fs.id=b.funding_source_id JOIN budget_subjects bs ON bs.id=b.budget_subject_id LEFT JOIN budget_attributes ba ON ba.id=b.budget_attribute_id WHERE b.project_id=? GROUP BY b.funding_source_id,b.budget_subject_id,b.budget_attribute_id{code_select} ORDER BY fs.name,ba.name,bs.name""",(project_id,)).fetchall()
+        groups=db.execute("""SELECT b.funding_source_id,b.budget_subject_id,b.budget_attribute_id,fs.name AS source,bs.name AS subject,ba.name AS category,COALESCE(MAX(bc.code),'') AS budget_code FROM budget_items b JOIN funding_sources fs ON fs.id=b.funding_source_id JOIN budget_subjects bs ON bs.id=b.budget_subject_id LEFT JOIN budget_attributes ba ON ba.id=b.budget_attribute_id LEFT JOIN budget_codes bc ON bc.project_id=b.project_id AND bc.funding_source_id=b.funding_source_id AND bc.budget_attribute_id=b.budget_attribute_id AND bc.budget_subject_id=b.budget_subject_id WHERE b.project_id=? GROUP BY b.funding_source_id,b.budget_subject_id,b.budget_attribute_id ORDER BY fs.name,ba.name,bs.name""",(project_id,)).fetchall()
     else:
         groups=db.execute("""SELECT b.funding_source_id,b.budget_subject_id,fs.name AS source,bs.name AS subject FROM budget_items b JOIN funding_sources fs ON fs.id=b.funding_source_id JOIN budget_subjects bs ON bs.id=b.budget_subject_id WHERE b.project_id=? GROUP BY b.funding_source_id,b.budget_subject_id ORDER BY fs.name,bs.name""",(project_id,)).fetchall()
     report=[]
@@ -885,9 +1022,6 @@ def flow_change_report(db, project_id, start, end, include_category=False, split
         category_clause=' AND budget_attribute_id IS ?' if include_category else ''
         transfer_category_clause=' AND x.budget_attribute_id IS ?' if include_category else ''
         query_args=args+(g['budget_attribute_id'],) if include_category else args
-        if has_codes:
-            category_clause+=' AND budget_code=?';transfer_category_clause+=' AND x.budget_code=?'
-            query_args+=(g['budget_code'],)
         base=db.execute("SELECT COALESCE(SUM(initial),0) FROM budget_items WHERE project_id=? AND funding_source_id=? AND budget_subject_id=?"+category_clause,query_args).fetchone()[0]
         def moved(column, cutoff, operator):
             return db.execute(f"SELECT COALESCE(SUM(t.amount),0) FROM transfers t JOIN budget_items x ON x.id=t.{column} WHERE t.project_id=? AND t.status='executed' AND x.funding_source_id=? AND x.budget_subject_id=?"+transfer_category_clause+f" AND t.date{operator}?",query_args+(cutoff,)).fetchone()[0]
@@ -1388,7 +1522,7 @@ def transfer_limit_error(db,a,error):
 
 def apply_action(a):
     op=a.get('op')
-    if op in ('budget_save','expense_save','transfer_save','reference_save') and isinstance(a.get('data'),dict):
+    if op in ('budget_save','budget_code_save','expense_save','transfer_save','reference_save') and isinstance(a.get('data'),dict):
         clean_option_fields(a['data'])
         if op=='reference_save':
             a['data']['value']=clean_option_name(a['data'].get('value'))
@@ -1513,8 +1647,8 @@ def apply_action(a):
             db.execute("DELETE FROM projects WHERE id=?",(pid,)); return {'ok':True}
         if op=='budget_save':
             v=a['data']; pid=int(v['project_id']); require_project(db,pid)
-            budget_code=fold_halfwidth(v.get('budget_code')).strip()
-            if len(budget_code)>50: raise ValueError('預算編號最多 50 字')
+            # #205: the form only carries a code set through「設定編號」for a combination that has none yet.
+            budget_code=clean_budget_code(v.get('budget_code'))
             if not all(str(v.get(k,'')).strip() for k in ('source','owner','subject','category')): raise ValueError('經費類別、單位、預算科目及經費屬性必填')
             if not str(v.get('initial','')).strip(): raise ValueError('初始預算必填')
             require_project_option(db,pid,'source',v.get('source'),'經費類別'); require_project_option(db,pid,'owner',v.get('owner'),'單位'); require_project_option(db,pid,'subject',v.get('subject'),'預算科目')
@@ -1538,16 +1672,30 @@ def apply_action(a):
             plan_spent=fnum(db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE project_id=? AND voided=0",(pid,)).fetchone()[0])
             if candidate_total+0.0001<plan_spent: raise ValueError('調整後專案預算低於已用額度（含待核銷），不能儲存')
             if v.get('id'):
-                db.execute("UPDATE budget_items SET source=?,owner=?,subject=?,category=?,initial=?,budget_code=? WHERE id=?",(v['source'],v['owner'],v['subject'],v.get('category',''),initial,budget_code,int(v['id'])))
+                db.execute("UPDATE budget_items SET source=?,owner=?,subject=?,category=?,initial=? WHERE id=?",(v['source'],v['owner'],v['subject'],v.get('category',''),initial,int(v['id'])))
             else:
                 existing=db.execute("SELECT 1 FROM budget_items WHERE project_id=? AND source=? AND owner=? AND subject=? AND category=?",(pid,v['source'],v['owner'],v['subject'],v['category'])).fetchone()
                 if existing: raise ValueError('此預算明細已存在，請在明細中編輯原項目')
-                db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial,budget_code) VALUES(?,?,?,?,?,?,?)",(pid,v['source'],v['owner'],v['subject'],v['category'],initial,budget_code))
+                db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,?)",(pid,v['source'],v['owner'],v['subject'],v['category'],initial))
+            if budget_code:
+                ids=budget_combo_ids(db,pid,v['source'],v['category'],v['subject'])
+                current=budget_code_for(db,pid,ids)
+                if current and current!=budget_code:raise ValueError(f'這個科目已設定編號「{current}」，請重新整理後再確認。')
+                if not current:set_budget_code(db,pid,ids,budget_code)
             ensure_project_option(db,pid,'owner',v['owner'])
             ensure_project_option(db,pid,'subject',v['subject'])
             ensure_project_option(db,pid,'category',v.get('category',''))
             validate_ledger_caps(db,pid)
             validate_reserved_funding(db,pid)
+            return {'ok':True}
+        if op=='budget_code_save':
+            # #205: 選項資料「科目編號」頁籤；空白＝取消編號。只能設定已有預算明細的組合。
+            v=a['data']; pid=int(v['project_id']); require_project(db,pid)
+            source,category,subject=(str(v.get(k) or '').strip() for k in ('source','category','subject'))
+            ids=budget_combo_ids(db,pid,source,category,subject)
+            if not ids or not db.execute('SELECT 1 FROM budget_items WHERE project_id=? AND funding_source_id=? AND budget_attribute_id=? AND budget_subject_id=? LIMIT 1',(pid,*ids)).fetchone():
+                raise ValueError('找不到這個科目的預算明細，請重新整理後再試。')
+            set_budget_code(db,pid,ids,clean_budget_code(v.get('budget_code')))
             return {'ok':True}
         if op=='deletion_impact':
             pid=int(a.get('project_id') or 0);require_project(db,pid)
@@ -2073,9 +2221,11 @@ def apply_action(a):
                 if initial<0:raise ValueError(f'第 {i} 列初始預算不可小於 0')
                 key=(source,owner,subject,category)
                 if key in seen: raise ValueError(f'匯入檔案內有重複項目：{source}/{owner}/{subject}/{category}')
-                budget_code=fold_halfwidth(r.get('budget_code')).strip()
-                if len(budget_code)>50: raise ValueError(f'第 {i} 列預算編號最多 50 字')
+                budget_code=clean_budget_code(r.get('budget_code'),f'第 {i} 列預算編號')
                 seen.add(key); clean.append((pid,source,owner,subject,category,initial,budget_code))
+            code_entries=[(x[1],x[4],x[3],x[6],f"{rows[i].get('_file') or (names[0] if names else '匯入檔')} 第 {rows[i].get('_row_number') or i+2} 列") for i,x in enumerate(clean)]
+            code_changes,code_errors,code_counts=budget_code_import_plan(db,pid,code_entries,a.get('mode')=='replace')
+            if code_errors:raise ValueError('；'.join(code_errors))
             if a.get('mode')=='replace':
                 used=db.execute("SELECT (SELECT COUNT(*) FROM expenses WHERE project_id=?)+(SELECT COUNT(*) FROM transfers WHERE project_id=?)",(pid,pid)).fetchone()[0]
                 if used: raise ValueError('本專案已有核銷或流用紀錄，不能取代全部預算。請改用新增資料或逐筆修改。')
@@ -2084,7 +2234,7 @@ def apply_action(a):
                 check_source_caps(db,pid,candidate)
                 db.execute("DELETE FROM budget_items WHERE project_id=?",(pid,))
             else:
-                existing=db.execute("SELECT id,source,owner,subject,category,initial,budget_code FROM budget_items WHERE project_id=?",(pid,)).fetchall(); ex={(r['source'],r['owner'],r['subject'],r['category']):r for r in existing}
+                existing=db.execute("SELECT id,source,owner,subject,category,initial FROM budget_items WHERE project_id=?",(pid,)).fetchall(); ex={(r['source'],r['owner'],r['subject'],r['category']):r for r in existing}
                 for i,x in enumerate(clean):
                     old=ex.get((x[1],x[2],x[3],x[4]))
                     if old and round_amount(old['initial'])!=x[5]:
@@ -2098,17 +2248,15 @@ def apply_action(a):
                 raise ValueError('匯入資料含有尚未建立的選項。請先在預覽畫面確認新增選項，再重新匯入。')
             for kind,values in new_options.items():
                 db.executemany("INSERT INTO project_options(project_id,kind,value) VALUES(?,?,?)",[(pid,kind,value) for value in sorted(values)])
-            added=updated=unchanged=0
+            added=unchanged=0
             for x in clean:
                 old=ex.get((x[1],x[2],x[3],x[4])) if a.get('mode')!='replace' else None
-                if old:
-                    if x[6] and x[6]!=old['budget_code']:
-                        db.execute('UPDATE budget_items SET budget_code=? WHERE id=?',(x[6],old['id']));updated+=1
-                    else:unchanged+=1
+                if old:unchanged+=1
                 else:
-                    db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial,budget_code) VALUES(?,?,?,?,?,?,?)",x);added+=1
+                    db.execute("INSERT INTO budget_items(project_id,source,owner,subject,category,initial) VALUES(?,?,?,?,?,?)",x[:6]);added+=1
+            apply_budget_code_changes(db,pid,code_changes)
             db.execute("INSERT INTO import_batches(project_id,filenames,row_count) VALUES(?,?,?)",(pid,json.dumps(names,ensure_ascii=False),len(clean)))
-            return {'ok':True,'count':len(clean),'added_count':added,'updated_count':updated,'unchanged_count':unchanged,'added_options':sum(len(values) for values in new_options.values())}
+            return {'ok':True,'count':len(clean),'added_count':added,'unchanged_count':unchanged,**code_counts,'added_options':sum(len(values) for values in new_options.values())}
         if op=='import_expenses':
             pid=int(a['project_id']); project=require_project(db,pid); rows=a.get('rows',[])
             if not rows:raise ValueError('沒有可匯入的核銷資料')
@@ -2974,7 +3122,9 @@ class Handler(BaseHTTPRequestHandler):
                 pid=int(parse_qs(urlparse(self.path).query).get('project_id',['0'])[0])
                 with connect() as db:
                     require_project(db,pid)
-                    rows=db.execute('SELECT budget_code,source,owner,category,subject,initial FROM budget_items WHERE project_id=? ORDER BY source,owner,category,subject,id',(pid,)).fetchall()
+                    rows=db.execute('''SELECT COALESCE(bc.code,'') AS budget_code,b.source,b.owner,b.category,b.subject,b.initial FROM budget_items b
+                        LEFT JOIN budget_codes bc ON bc.project_id=b.project_id AND bc.funding_source_id=b.funding_source_id AND bc.budget_attribute_id=b.budget_attribute_id AND bc.budget_subject_id=b.budget_subject_id
+                        WHERE b.project_id=? ORDER BY b.source,b.owner,b.category,b.subject,b.id''',(pid,)).fetchall()
                 out=io.StringIO();w=csv.writer(out);w.writerow(BUDGET_IMPORT_HEADERS)
                 for row in rows:w.writerow([row['budget_code'],row['source'],row['owner'],row['category'],row['subject'],round_amount(row['initial'])])
                 self.send(200,'\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
@@ -3196,7 +3346,7 @@ class Handler(BaseHTTPRequestHandler):
                             parsed.append(row)
                     except Exception as e: errors.append(f"{f['name']}：{e}")
                 new_options={'source':[],'owner':[],'subject':[],'category':[]}
-                counts={'added_count':0,'updated_count':0,'unchanged_count':0}
+                counts={'added_count':0,'unchanged_count':0,'code_new_count':0,'code_changed_count':0}
                 pid=int(payload.get('project_id') or 0)
                 if pid:
                     with connect() as db:
@@ -3206,14 +3356,16 @@ class Handler(BaseHTTPRequestHandler):
                             new_options[kind]=sorted({str(r.get(column) or '').strip() for r in parsed if str(r.get(column) or '').strip() and str(r.get(column) or '').strip() not in known[kind]})
                         known_sources=known['source']
                         new_options['source']=sorted({str(r.get('source') or '').strip() for r in parsed if str(r.get('source') or '').strip() and str(r.get('source') or '').strip() not in known_sources})
-                        existing={(r['source'],r['owner'],r['subject'],r['category']):r for r in db.execute('SELECT source,owner,subject,category,initial,budget_code FROM budget_items WHERE project_id=?',(pid,))}
+                        existing={(r['source'],r['owner'],r['subject'],r['category']):r for r in db.execute('SELECT source,owner,subject,category,initial FROM budget_items WHERE project_id=?',(pid,))}
+                        code_entries=[(*(clean_option_name(row.get(k)) for k in ('source','category','subject')),row['budget_code'],f"{row['_file']} 第 {row['_row_number']} 列") for row in parsed if len(row.get('budget_code') or '')<=50]
+                        _,code_errors,code_counts=budget_code_import_plan(db,pid,code_entries,payload.get('mode')=='replace')
+                        errors.extend(code_errors);counts.update(code_counts)
                         for row in parsed:
                             if not all(str(row.get(k) or '').strip() for k in ('source','owner','subject','category')) or not isinstance(row.get('initial'),int):continue
                             old=existing.get((row['source'],row['owner'],row['subject'],row['category'])) if payload.get('mode')!='replace' else None
                             if old and round_amount(old['initial'])!=row['initial']:
                                 errors.append(f"{row['_file']} 第 {row['_row_number']} 列：{row['source']}/{row['owner']}/{row['category']}/{row['subject']} 的初始預算不同；系統金額 {round_amount(old['initial']):,} 元、檔案金額 {row['initial']:,} 元。請到預算明細表單修改金額。")
-                            elif old:
-                                counts['updated_count' if row['budget_code'] and row['budget_code']!=old['budget_code'] else 'unchanged_count']+=1
+                            elif old:counts['unchanged_count']+=1
                             else:counts['added_count']+=1
                 self.send(200,json.dumps({'rows':parsed,'filenames':names,'errors':errors,'new_options':new_options,**counts},ensure_ascii=False)); return
             elif self.path=='/api/preview-expenses':

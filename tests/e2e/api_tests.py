@@ -552,6 +552,19 @@ def oracle_check(pid, label):
 PRE_181_REV = 'e18916f'  # last commit before #181 (budget codes)
 PRE_182_REV = '952e1ee'  # last commit before #182 (PDF column widths)
 PRE_163_REV = '308fc26'  # last commit before #163 (schema versioning)
+PRE_205_REV = '4ec04bb'  # last commit before #205 (budget code shared per source + attribute + subject; schema v2)
+
+
+def to_pre205_layout(db, version, with_code=True):
+    """Turn a copy of a current database back into the pre-#205 layout: per-item budget_code, no budget_codes table."""
+    if with_code:
+        db.execute("ALTER TABLE budget_items ADD COLUMN budget_code TEXT NOT NULL DEFAULT ''")
+        db.execute("""UPDATE budget_items SET budget_code=COALESCE((SELECT code FROM budget_codes bc WHERE bc.project_id=budget_items.project_id
+            AND bc.funding_source_id=budget_items.funding_source_id AND bc.budget_attribute_id=budget_items.budget_attribute_id
+            AND bc.budget_subject_id=budget_items.budget_subject_id),'')""")
+    db.execute('DROP TRIGGER IF EXISTS budget_code_orphan_delete'); db.execute('DROP TRIGGER IF EXISTS budget_code_orphan_update')
+    db.execute('DROP TABLE IF EXISTS budget_codes')
+    db.execute(f'PRAGMA user_version={version}')
 
 
 def load_head_app(rev):
@@ -560,8 +573,20 @@ def load_head_app(rev):
     src = subprocess.run(['git', 'show', f'{rev}:src/app.py'], cwd=ROOT, capture_output=True, check=True).stdout
     path = RUN / f'app_{rev}_compare.py'; path.write_bytes(src)
     if str(ROOT/'src') not in sys.path: sys.path.insert(0, str(ROOT/'src'))
-    spec = importlib.util.spec_from_file_location(f'compare_app_{rev}', path)
-    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+    # #205: the old app must run with its own ledger.py (the current one reads tables the old schema lacks).
+    ledger_src = subprocess.run(['git', 'show', f'{rev}:src/ledger.py'], cwd=ROOT, capture_output=True)
+    old_ledger = None
+    if ledger_src.returncode == 0:
+        ledger_path = RUN / f'ledger_{rev}_compare.py'; ledger_path.write_bytes(ledger_src.stdout)
+        lspec = importlib.util.spec_from_file_location(f'compare_ledger_{rev}', ledger_path)
+        old_ledger = importlib.util.module_from_spec(lspec); lspec.loader.exec_module(old_ledger)
+    import ledger as current_ledger
+    if old_ledger: sys.modules['ledger'] = old_ledger
+    try:
+        spec = importlib.util.spec_from_file_location(f'compare_app_{rev}', path)
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+    finally:
+        sys.modules['ledger'] = current_ledger
 
 
 EXPORT_SHARED_NOTE_189 = '同一單位、同一經費屬性的科目合計後，扣掉已核銷、待核銷和規劃流出剩下的錢。個別科目比這個多時，以小計列為準。'
@@ -636,19 +661,52 @@ def check_181(main_pid):
     def save(owner, subject, initial, code, category='業務費', **kw):
         return c.act('budget_save', data=dict(project_id=pid, source='補助款', owner=owner, subject=subject, category=category, initial=initial, budget_code=code, **kw))
     save('甲組', '印刷費', 1000, '  TJ2-B  ')
-    save('乙組', '印刷費', 1000, 'TJ2-A')
+    save('乙組', '印刷費', 1000, '')
     save('甲組', '雜支', 500, '')
     save('乙組', '雜支', 400, '')
     save('甲組', '郵資', 100, 'TJ2-Z')
     save('甲組', '工讀費', 200, 'TJ2-C', category='人事費')
     codes = lambda: {(b['owner'], b['subject']): b['budget_code'] for b in budgets(pid)}
     R.check('#181 表單：編號去除前後空白後儲存', codes()[('甲組', '印刷費')] == 'TJ2-B', codes())
+    R.check('#205 同科目其他單位共用編號（乙組印刷費未填也顯示 TJ2-B）', codes()[('乙組', '印刷費')] == 'TJ2-B', codes())
     R.expect_error('#181 表單：編號超過 50 字被拒', c.err('budget_save', data=dict(project_id=pid, source='補助款', owner='乙組', subject='郵資', category='業務費', initial=1, budget_code='X'*51)), '50')
+    unchanged = codes()
+    R.expect_error('#205 表單：科目已有編號時送不同編號被拒', c.err('budget_save', data=dict(project_id=pid, source='補助款', owner='乙組', subject='郵資', category='業務費', initial=1, budget_code='OTHER')), '已設定編號')
+    R.expect_error('#205 表單：編號已用於其他科目被拒（不分大小寫）', c.err('budget_save', data=dict(project_id=pid, id=item(pid, '乙組', '雜支')['id'], source='補助款', owner='乙組', subject='雜支', category='業務費', initial=400, budget_code='tj2-z')), '已用於 補助款／業務費／郵資')
+    R.check('#205 表單被拒後資料不變（未新增明細、編號不變）', codes() == unchanged, codes())
     target = item(pid, '甲組', '雜支')
     save('甲組', '雜支', 500, 'TMP-1', id=target['id'])
-    R.check('#181 表單：編輯可修改編號', codes()[('甲組', '雜支')] == 'TMP-1', codes())
+    R.check('#205 表單：沒有編號的科目可在存檔時設定，各單位一起顯示', codes()[('甲組', '雜支')] == codes()[('乙組', '雜支')] == 'TMP-1', codes())
     save('甲組', '雜支', 500, '', id=target['id'])
-    R.check('#181 表單：編輯可清空編號', codes()[('甲組', '雜支')] == '', codes())
+    R.check('#205 表單：編號欄空白存檔不清除既有編號', codes()[('甲組', '雜支')] == 'TMP-1', codes())
+    def code_save(subject, code, category='業務費'):
+        return c.act('budget_code_save', data=dict(project_id=pid, source='補助款', category=category, subject=subject, budget_code=code))
+    code_save('雜支', fullwidth('TMP-2'))
+    R.check('#205 科目編號頁籤：修改後所有單位一起更新、全形轉半形', codes()[('甲組', '雜支')] == codes()[('乙組', '雜支')] == 'TMP-2', codes())
+    R.expect_error('#205 科目編號頁籤：與其他科目重複被拒（不分大小寫）', c.err('budget_code_save', data=dict(project_id=pid, source='補助款', category='業務費', subject='雜支', budget_code='tj2-b')), '已用於 補助款／業務費／印刷費')
+    R.expect_error('#205 科目編號頁籤：沒有預算明細的組合被拒', c.err('budget_code_save', data=dict(project_id=pid, source='補助款', category='人事費', subject='印刷費', budget_code='NEW-1')), '找不到')
+    R.expect_error('#205 科目編號頁籤：超過 50 字被拒', c.err('budget_code_save', data=dict(project_id=pid, source='補助款', category='業務費', subject='雜支', budget_code='Y'*51)), '50')
+    code_save('雜支', '')
+    R.check('#205 科目編號頁籤：清空即取消編號', codes()[('甲組', '雜支')] == codes()[('乙組', '雜支')] == '', codes())
+    # orphan cleanup: deleting the last budget item of a combination drops its code, so the code can be reused
+    save('乙組', '工讀費', 50, 'ORPH-1', category='業務費')
+    R.check('#205 新組合可在新增預算時一併設定編號', item(pid, '乙組', '工讀費')['budget_code'] == 'ORPH-1')
+    c.act('budget_bulk_delete', project_id=pid, ids=[item(pid, '乙組', '工讀費')['id']])
+    with closing_db(srv.db) as db: orphan = db.execute("SELECT COUNT(*) FROM budget_codes WHERE code='ORPH-1'").fetchone()[0]
+    R.check('#205 刪除組合最後一筆預算明細：編號一併刪除', orphan == 0, orphan)
+    code_save('雜支', 'ORPH-1'); code_save('雜支', '')
+    R.check('#205 被刪除的編號可再分配給其他科目', codes()[('甲組', '雜支')] == '', codes())
+    c.act('reference_save_many', project_id=pid, kind='subject', values=['臨時科目'])
+    save('乙組', '臨時科目', 10, 'OPT-1')
+    opt = next(o for o in c.data()['optionRows'] if o['project_id'] == pid and o['kind'] == 'subject' and o['value'] == '臨時科目')
+    c.act('reference_bulk_delete', project_id=pid, ids=[opt['id']])
+    with closing_db(srv.db) as db: orphan = db.execute("SELECT COUNT(*) FROM budget_codes WHERE code='OPT-1'").fetchone()[0]
+    R.check('#205 刪除科目選項（連帶刪除預算明細）：編號一併刪除', orphan == 0 and '臨時科目' not in {b['subject'] for b in budgets(pid)}, orphan)
+    sub = next(o for o in c.data()['optionRows'] if o['project_id'] == pid and o['kind'] == 'subject' and o['value'] == '郵資')
+    c.act('reference_save', data=dict(project_id=pid, id=sub['id'], kind='subject', value='郵電費'))
+    R.check('#205 科目選項改名：編號自動跟著', item(pid, '甲組', '郵電費')['budget_code'] == 'TJ2-Z', codes())
+    c.act('reference_save', data=dict(project_id=pid, id=sub['id'], kind='subject', value='郵資'))
+    R.check('#205 改回原名後資料與改名前相同', codes() == unchanged, codes())
 
     # executed transfers: same subject, two codes -> export splits rows, screen does not
     TR = lambda **kw: {**dict(project_id=pid, status='executed', date='2026/05/01', source='補助款', from_category='業務費', to_category='業務費', from_subject='印刷費', to_subject='雜支'), **kw}
@@ -658,8 +716,8 @@ def check_181(main_pid):
     R.check('#181 畫面流用科目變更查詢不依編號拆列、不帶編號', sorted((r['subject'], r['change']) for r in fr['rows']) == [('印刷費', -150), ('雜支', 150)] and not any('budget_code' in r for r in fr['rows']), fr['rows'])
     st, _, b = c.get('/api/export', kind='flowchanges', project_id=pid, date_from='2026/01/01', date_to='2026/12/31')
     fsh = xlsx_sheets(b); frows = list(fsh['總表'].iter_rows(values_only=True))
-    R.check('#181 流用變更 Excel 總表：第一欄預算編號、同科目不同編號拆列、空白排最後',
-            frows[0][0] == '預算編號' and [(r[0] or '', r[3], r[6]) for r in frows[1:-1]] == [('TJ2-A', '印刷費', -50), ('TJ2-B', '印刷費', -100), ('', '雜支', 150)], frows)
+    R.check('#181／#205 流用變更 Excel 總表：第一欄預算編號、同科目各單位共用一個編號不拆列、空白排最後',
+            frows[0][0] == '預算編號' and [(r[0] or '', r[3], r[6]) for r in frows[1:-1]] == [('TJ2-B', '印刷費', -150), ('', '雜支', 150)], frows)
     R.check('#181 流用變更 Excel 合計列不變', (frows[-1][0] or '') == '' and frows[-1][1] == '合計' and frows[-1][6] == 0, frows[-1])
     R.check('#181 流用變更 Excel 類別表同步編號欄、流用紀錄不變', list(fsh['補助款'].iter_rows(values_only=True))[0][0] == '預算編號' and list(fsh['流用紀錄'].iter_rows(values_only=True))[0][0] != '預算編號', [list(fsh[n].iter_rows(values_only=True))[0] for n in fsh])
 
@@ -668,10 +726,10 @@ def check_181(main_pid):
         st, _, b = c.get('/api/export-data', project_id=pid, scope='all', format=fmt, report_type=report_type, owner=['甲組', '乙組'])
         return b if fmt != 'xlsx' else {n: table_rows(ws) for n, ws in xlsx_sheets(b).items()}
     gen = sheet_rows('general'); rec = sheet_rows('reconciliation')
-    expected_overall = [('TJ2-C', '工讀費'), ('TJ2-A', '印刷費'), ('TJ2-B', '印刷費'), ('TJ2-Z', '郵資'), ('', '雜支')]
+    expected_overall = [('TJ2-C', '工讀費'), ('TJ2-B', '印刷費'), ('TJ2-Z', '郵資'), ('', '雜支')]
     for label, sheets in (('一般', gen), ('對帳', rec)):
         ov = sheets['專案經費總表']
-        R.check(f'#181／#195 {label}報表總表：第一欄編號、依類別屬性分組（有小計）、組內依編號排序、同組合不同編號拆列、空白最後', ov[0][0] == '預算編號' and [((r[0] or ''), r[3]) for r in ov[1:-1] if r[3] not in ('屬性小計', '類別小計')] == expected_overall and [r[3] for r in ov[1:-1] if r[3] in ('屬性小計', '類別小計')] == ['屬性小計', '屬性小計', '類別小計'], ov)
+        R.check(f'#181／#195／#205 {label}報表總表：第一欄編號、依類別屬性分組（有小計）、組內依編號排序、同科目一列、空白最後', ov[0][0] == '預算編號' and [((r[0] or ''), r[3]) for r in ov[1:-1] if r[3] not in ('屬性小計', '類別小計')] == expected_overall and [r[3] for r in ov[1:-1] if r[3] in ('屬性小計', '類別小計')] == ['屬性小計', '屬性小計', '類別小計'], ov)
         R.check(f'#181 {label}報表總表：合計列不變（初始預算 3,200）', (ov[-1][0] or '') == '' and ov[-1][1] == '專案合計' and ov[-1][4] == 3200, ov[-1])
     g甲 = gen['甲組_經費']
     R.check('#181 一般報表單位表：控管組順序與小計位置不變、組內依編號排序、空白排組內最後',
@@ -679,27 +737,43 @@ def check_181(main_pid):
     r甲 = rec['甲組_經費']
     R.check('#181 對帳報表單位表：整張依編號排序、空白最後', r甲[0][0] == '預算編號' and [((r[0] or ''), r[3]) for r in r甲[1:-1]] == [('TJ2-B', '印刷費'), ('TJ2-C', '工讀費'), ('TJ2-Z', '郵資'), ('', '雜支')] and r甲[-1][1] == '單位合計', r甲)
     md = sheet_rows('general', 'md').decode('utf-8-sig')
-    R.check('#181 Markdown 匯出同步出現預算編號欄', '| 預算編號 |' in md and 'TJ2-A' in md, md[:300])
+    R.check('#181 Markdown 匯出同步出現預算編號欄', '| 預算編號 |' in md and 'TJ2-B' in md, md[:300])
 
-    # import: add / update code / unchanged / amount mismatch
+    # import: add / unchanged / shared code per source + attribute + subject (#205) / amount mismatch
     HB = '預算編號,經費類別,單位,經費屬性,預算科目,初始預算\n'
     def preview(name, text, mode='append'): return c.post('/api/preview', {'project_id': pid, 'mode': mode, 'files': [Client.file(name, text)]})
-    def counts(v): return (v.get('added_count'), v.get('updated_count'), v.get('unchanged_count'))
-    pv = preview('codes.csv', HB + 'TJ2-B2,補助款,甲組,業務費,印刷費,1000\n,補助款,甲組,業務費,雜支,500\nTJ2-A,補助款,乙組,業務費,印刷費,1000\nTJ2-N,補助款,乙組,業務費,郵資,50\n')
-    R.check('#181 匯入預覽：新增 1、更新編號 1、不變 2', not pv['errors'] and counts(pv) == (1, 1, 2), (pv['errors'], counts(pv)))
-    res = c.act('import_budget', project_id=pid, mode='append', rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True)
+    def counts(v): return (v.get('added_count'), v.get('unchanged_count'), v.get('code_new_count'), v.get('code_changed_count'))
+    def run_import(pv, mode='append'): return c.act('import_budget', project_id=pid, mode=mode, rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True)
+    pv = preview('codes.csv', HB + 'TJ2-B2,補助款,甲組,業務費,印刷費,1000\n,補助款,甲組,業務費,雜支,500\nTJ2-B2,補助款,乙組,業務費,印刷費,1000\nTJ2-N,補助款,乙組,業務費,郵資,50\nTJ2-S,補助款,乙組,業務費,雜支,400\n')
+    R.check('#205 匯入預覽：新增 1、不變 4；編號新設定 1 個科目、變更 2 個科目', not pv['errors'] and counts(pv) == (1, 4, 1, 2), (pv['errors'], counts(pv)))
+    res = run_import(pv)
     after = {(b['owner'], b['subject']): (b['budget_code'], b['initial']) for b in budgets(pid)}
-    R.check('#181 匯入：同金額只更新編號、空白不清除、新組合新增', counts(res) == (1, 1, 2) and after[('甲組', '印刷費')] == ('TJ2-B2', 1000) and after[('甲組', '雜支')] == ('', 500) and after[('乙組', '印刷費')] == ('TJ2-A', 1000) and after[('乙組', '郵資')] == ('TJ2-N', 50) and len(after) == 7, (res, after))
+    R.check('#205 匯入：編號套用到同科目所有單位、空白不清除、新組合新增', counts(res) == (1, 4, 1, 2) and after[('甲組', '印刷費')] == after[('乙組', '印刷費')] == ('TJ2-B2', 1000) and after[('甲組', '雜支')] == ('TJ2-S', 500) and after[('甲組', '郵資')] == ('TJ2-N', 100) and after[('乙組', '郵資')] == ('TJ2-N', 50) and len(after) == 7, (res, after))
     snapshot = lambda: sorted((b['id'], b['owner'], b['subject'], b['category'], b['initial'], b['budget_code']) for b in budgets(pid))
     before = snapshot()
+    pv = preview('conflict.csv', HB + 'X-1,補助款,甲組,業務費,印刷費,1000\nX-2,補助款,乙組,業務費,印刷費,1000\n')
+    R.check('#205 匯入預覽：同科目各列編號不同 → 擋下並列出兩列', any('不一致' in e and 'conflict.csv 第 2 列' in e and 'conflict.csv 第 3 列' in e for e in pv['errors']), pv['errors'])
+    R.expect_error('#205 匯入：同科目編號不一致整批擋下', c.err('import_budget', project_id=pid, mode='append', rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True), '不一致')
+    pv = preview('used.csv', HB + 'tj2-c,補助款,甲組,業務費,雜支,500\n')
+    R.check('#205 匯入預覽：編號已用於系統中其他科目（不分大小寫）', any('used.csv 第 2 列' in e and '已用於 補助款／人事費／工讀費' in e for e in pv['errors']), pv['errors'])
+    pv = preview('dup.csv', HB + 'Q-1,補助款,甲組,業務費,郵資,100\nq-1,補助款,甲組,業務費,雜支,500\n')
+    R.check('#205 匯入預覽：同一檔案中同編號用於兩個科目', sum('已用於' in e for e in pv['errors']) == 2, pv['errors'])
+    R.expect_error('#205 匯入：編號重複整批擋下', c.err('import_budget', project_id=pid, mode='append', rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True), '已用於')
+    R.check('#205 匯入被擋下時資料庫不變', snapshot() == before, snapshot())
+    pv = preview('swap.csv', HB + 'TJ2-S,補助款,甲組,業務費,印刷費,1000\nTJ2-B2,補助款,甲組,業務費,雜支,500\n')
+    R.check('#205 匯入預覽：兩科目互換編號可通過（變更 2 個科目）', not pv['errors'] and counts(pv) == (0, 2, 0, 2), (pv['errors'], counts(pv)))
+    run_import(pv)
+    R.check('#205 匯入：互換編號後兩科目各自更新', item(pid, '乙組', '印刷費')['budget_code'] == 'TJ2-S' and item(pid, '乙組', '雜支')['budget_code'] == 'TJ2-B2', snapshot())
+    run_import(preview('swap-back.csv', HB + 'TJ2-B2,補助款,甲組,業務費,印刷費,1000\nTJ2-S,補助款,甲組,業務費,雜支,500\n'))
+    R.check('#205 換回後資料與換之前相同', snapshot() == before, snapshot())
     pv = preview('mismatch.csv', HB + ',補助款,乙組,業務費,雜支,999\nTJ2-X,補助款,甲組,業務費,郵資,100\n')
     mismatch = [e for e in pv['errors'] if '初始預算不同' in e]
     R.check('#181 匯入預覽：金額不同列出檔名、列號、組合與兩邊金額', len(mismatch) == 1 and 'mismatch.csv 第 2 列' in mismatch[0] and '乙組' in mismatch[0] and '雜支' in mismatch[0] and '系統金額 400 元' in mismatch[0] and '檔案金額 999 元' in mismatch[0], pv['errors'])
     R.expect_error('#181 匯入：金額不同整批擋下', c.err('import_budget', project_id=pid, mode='append', rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True), '初始預算不同')
     R.check('#181 匯入：金額不同時資料庫不變（含同批可更新的編號）', snapshot() == before, snapshot())
     pv = preview('old.csv', '經費類別,單位,經費屬性,預算科目,初始預算\n補助款,甲組,業務費,印刷費,1000\n')
-    R.check('#181 舊範本（無編號欄）可預覽、列為不變', not pv['errors'] and counts(pv) == (0, 0, 1), (pv['errors'], counts(pv)))
-    c.act('import_budget', project_id=pid, mode='append', rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True)
+    R.check('#181 舊範本（無編號欄）可預覽、列為不變', not pv['errors'] and counts(pv) == (0, 1, 0, 0), (pv['errors'], counts(pv)))
+    run_import(pv)
     R.check('#181 舊範本匯入不清除既有編號', snapshot() == before, snapshot())
     pv = preview('long.csv', HB + ('Y'*51) + ',補助款,甲組,業務費,印刷費,1000\n')
     R.check('#181 匯入預覽：編號超過 50 字報錯', any('50 字' in e for e in pv['errors']), pv['errors'])
@@ -710,27 +784,21 @@ def check_181(main_pid):
     st, h, cur = c.get('/api/current-budget.csv', project_id=pid)
     lines = cur.decode('utf-8-sig').splitlines()
     R.check('#181 下載目前預算明細：UTF-8 BOM、欄位與範本相同、含全部明細', st == 200 and cur[:3] == b'\xef\xbb\xbf' and lines[0] == tpl.decode('utf-8-sig').splitlines()[0] and len(lines) == 1 + len(before), lines[:3])
+    R.check('#205 下載目前預算明細：同科目各列帶相同編號', sum(1 for line in lines[1:] if line.startswith('TJ2-B2,')) == 2, lines)
     pv = c.post('/api/preview', {'project_id': pid, 'mode': 'append', 'files': [Client.file('current.csv', cur)]})
-    R.check('#181 目前預算明細原檔重匯預覽：新增 0、更新 0、全部不變', not pv['errors'] and counts(pv) == (0, 0, len(before)), (pv['errors'], counts(pv)))
-    res = c.act('import_budget', project_id=pid, mode='append', rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True)
-    R.check('#181 目前預算明細原檔重匯：資料庫不變', counts(res) == (0, 0, len(before)) and snapshot() == before, (res, snapshot()))
-
-    # legacy database without budget_code
-    legacy = RUN / 'legacy-181.db'; legacy.write_bytes(c.get('/api/backup')[2])
-    with sqlite3.connect(legacy) as db:
-        db.execute('ALTER TABLE budget_items DROP COLUMN budget_code'); db.execute('PRAGMA user_version=0')
-        legacy_rows = db.execute('SELECT * FROM budget_items ORDER BY id').fetchall()
-    new_app.DB_PATH = legacy; new_app.initialize()
-    with sqlite3.connect(legacy) as db:
-        cols = [r[1] for r in db.execute('PRAGMA table_info(budget_items)')]
-        upgraded = db.execute(f"SELECT {','.join(cols[:-1])},budget_code FROM budget_items ORDER BY id").fetchall()
-    R.check('#181 舊資料庫啟動自動補 budget_code 欄、原資料不變', cols[-1] == 'budget_code' and [r[:-1] for r in upgraded] == legacy_rows and all(r[-1] == '' for r in upgraded), (cols, len(upgraded), len(legacy_rows)))
+    R.check('#181 目前預算明細原檔重匯預覽：新增 0、全部不變、編號無變更', not pv['errors'] and counts(pv) == (0, len(before), 0, 0), (pv['errors'], counts(pv)))
+    res = run_import(pv)
+    R.check('#181 目前預算明細原檔重匯：資料庫不變', counts(res) == (0, len(before), 0, 0) and snapshot() == before, (res, snapshot()))
+    st, h, cur = c.get('/api/current-budget.csv', project_id=pid)
+    pv = c.post('/api/preview', {'project_id': pid, 'mode': 'replace', 'files': [Client.file('current.csv', cur)]})
+    R.check('#205 取代模式預覽：以檔案重新設定編號（不比對既有編號）', not pv['errors'] and pv['code_new_count'] == 4 and pv['code_changed_count'] == 0, (pv['errors'], counts(pv)))
     new_app.DB_PATH = saved_db_path
+
 
     # no codes anywhere -> identical to the pre-change version (HEAD)
     head = load_head_app(PRE_181_REV)
     for b in budgets(pid):
-        if b['budget_code']: c.act('budget_save', data=dict(project_id=pid, id=b['id'], source=b['source'], owner=b['owner'], subject=b['subject'], category=b['category'], initial=b['initial'], budget_code=''))
+        if b['budget_code']: c.act('budget_code_save', data=dict(project_id=pid, source=b['source'], category=b['category'], subject=b['subject'], budget_code=''))
     data = c.data()
     for project_id, owners in ((main_pid, sorted({b['owner'] for b in data['budgets'] if b['project_id'] == main_pid})), (pid, ['甲組', '乙組'])):
         for rt in ('general', 'reconciliation'):
@@ -977,6 +1045,54 @@ def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def check_205():
+    R.sec('S205 預算編號改為同科目共用（資料版本 2→3）')
+    new_app = MIGRATION_TEST_APP; saved_db_path = new_app.DB_PATH
+    CUR = new_app.SCHEMA_VERSION
+    d = RUN / 's205-migrate'; d.mkdir(exist_ok=True); path = d / 'v2.db'
+    old = load_head_app(PRE_205_REV); old.DB_PATH = path; old.initialize()
+    old.apply_action({'op': 'project_save', 'data': dict(name='升級專案', code='MIG-205', start_date='2026/01/01', end_date='2026/12/31', total_budget=100000, unit='u', contact='c', phone='1', email='m@example.test')})
+    opid = sqlite3.connect(path).execute('SELECT id FROM projects').fetchone()[0]
+    old.apply_action({'op': 'reference_save_many', 'project_id': opid, 'kind': 'owner', 'values': ['甲組', '乙組', '丙組']})
+    old.apply_action({'op': 'reference_save_many', 'project_id': opid, 'kind': 'subject', 'values': ['印刷費', '雜支', '郵資', '工讀費', '差旅費']})
+    rows = [('甲組', '印刷費', 'A-1'), ('乙組', '印刷費', 'A-1'), ('丙組', '印刷費', ''),  # consistent, one blank -> A-1
+            ('甲組', '雜支', 'B-1'), ('乙組', '雜支', 'B-2'),                          # units disagree -> left unset
+            ('甲組', '郵資', 'C-1'), ('甲組', '工讀費', 'c-1'),                         # same code on two subjects (case-insensitive) -> both unset
+            ('甲組', '差旅費', '')]                                                       # no code
+    for owner, subject, code in rows:
+        old.apply_action({'op': 'budget_save', 'data': dict(project_id=opid, source='補助款', owner=owner, subject=subject, category='業務費', initial=100, budget_code=code)})
+    before_version = db_version(path)
+    before = db_dump(path, {'budget_items': ('budget_code',)})
+    try:
+        new_app.DB_PATH = path; new_app.initialize()
+        with closing_db(path) as db:
+            db.row_factory = sqlite3.Row
+            cols = [r[1] for r in db.execute('PRAGMA table_info(budget_items)')]
+            stored = {(r['subject']): r['code'] for r in db.execute('SELECT bs.name AS subject,bc.code FROM budget_codes bc JOIN budget_subjects bs ON bs.id=bc.budget_subject_id')}
+            skipped = json.loads(db.execute("SELECT value FROM app_settings WHERE key='schema_v3_skipped_budget_codes'").fetchone()[0])
+        after = db_dump(path)
+        R.check(f'#205 改版前程式建立的版本 {before_version} 資料庫升級為 {CUR}', before_version == 2 and db_version(path) == CUR, (before_version, db_version(path)))
+        R.check('#205 升級後預算明細不再有 budget_code 欄', 'budget_code' not in cols, cols)
+        R.check('#205 升級：各單位一致的編號搬到共用表（空白不影響），衝突的不猜、留空', stored == {'印刷費': 'A-1'}, stored)
+        R.check('#205 升級：衝突科目記錄原因（各單位不同、與其他科目重複）', sorted((x['combo'].split('／')[-1], x['reason']) for x in skipped) == [('工讀費', '編號與其他科目重複'), ('郵資', '編號與其他科目重複'), ('雜支', '各單位編號不同')], skipped)
+        R.check('#205 升級後其他資料表與預算明細內容不變', {k: v for k, v in after.items() if k != 'budget_codes'} == before, [t for t in before if before[t] != after.get(t)])
+        ups = sorted(n for n in backup_names(d / '備份') if f'_升級前_v2至v{CUR}' in n)
+        R.check(f'#205 升級前產生「升級前_v2至v{CUR}」備份', len(ups) == 1, sorted(backup_names(d / '備份')))
+        fresh = d / 'fresh.db'; new_app.DB_PATH = fresh; new_app.initialize()
+        R.check('#205 全新資料庫與升級後資料庫結構相同（欄位、索引、觸發器）', db_shape(fresh) == db_shape(path), (db_shape(fresh)[0].get('budget_items'), db_shape(path)[0].get('budget_items')))
+    finally:
+        new_app.DB_PATH = saved_db_path
+    # restoring a pre-#205 (version 2) backup: the ledger check runs before the upgrade and must not need budget_codes
+    b = budgets(c.project('P-MAIN')['id'])[0]
+    c.act('budget_code_save', data=dict(project_id=b['project_id'], source=b['source'], category=b['category'], subject=b['subject'], budget_code='RST-1'))
+    codes_before = sorted((x['id'], x['budget_code']) for x in c.data()['budgets'])
+    restore = d / 'restore-v2.db'; restore.write_bytes(c.get('/api/backup')[2])
+    with closing_db(restore) as db: to_pre205_layout(db, 2); db.commit()
+    res = c.post('/api/restore', {'data': base64.b64encode(restore.read_bytes()).decode(), 'confirm_ledger_issues': True})
+    codes_after = sorted((x['id'], x['budget_code']) for x in c.data()['budgets'])
+    R.check('#205 還原改版前（版本 2）的備份：自動升級、每筆預算明細的編號不變', res.get('ok') and db_version(srv.db) == CUR and codes_after == codes_before and any(code == 'RST-1' for _, code in codes_after), (res, db_version(srv.db)))
+
+
 def check_163(main_pid):
     R.sec('S163 資料升級機制')
     new_app = MIGRATION_TEST_APP; saved_db_path = new_app.DB_PATH
@@ -986,7 +1102,7 @@ def check_163(main_pid):
     def legacy_copy(path, mutate=None):
         path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(current)
         with closing_db(path) as db:
-            db.execute('ALTER TABLE budget_items DROP COLUMN budget_code'); db.execute('PRAGMA user_version=0')
+            to_pre205_layout(db, 0, with_code=False)  # version 0 had no budget codes at all
             if mutate: mutate(db)
             db.commit()
         return path
@@ -997,16 +1113,20 @@ def check_163(main_pid):
         old_app = load_head_app(PRE_163_REV); old_app.DB_PATH = d / 'old.db'; old_app.initialize()
         R.check(f'#163 全新資料庫 user_version={CUR} 且不產生升級前備份', db_version(d / 'new.db') == CUR and not upgrade_names(d), (db_version(d / 'new.db'), upgrade_names(d)))
         new_shape, old_shape = db_shape(d / 'new.db'), db_shape(d / 'old.db')
-        R.check('#163 全新資料庫結構與改版前逐一相同（欄位、索引、觸發器）', new_shape == old_shape, [k for k in old_shape[0] if old_shape[0][k] != new_shape[0].get(k)] or (set(old_shape[1]) ^ set(new_shape[1]), set(old_shape[2]) ^ set(new_shape[2])))
+        # #205: budget_code moved from budget_items to the budget_codes table (+ its two cleanup triggers); nothing else changes.
+        exp_tables = dict(old_shape[0]); exp_tables['budget_items'] = [col for col in exp_tables['budget_items'] if col[0] != 'budget_code']
+        exp_tables['budget_codes'] = new_shape[0].get('budget_codes')
+        expected = (exp_tables, sorted(old_shape[1] + [n for n in new_shape[1] if 'budget_codes' in n]), sorted(old_shape[2] + ['budget_code_orphan_delete', 'budget_code_orphan_update']))
+        R.check('#163 全新資料庫結構與改版前逐一相同（欄位、索引、觸發器；除第 205 項的編號表）', new_shape == expected, [k for k in expected[0] if expected[0][k] != new_shape[0].get(k)] or (set(expected[1]) ^ set(new_shape[1]), set(expected[2]) ^ set(new_shape[2])))
 
         # 2. rich legacy database (version 0, no budget_code) upgraded through a real server start
         legacy = legacy_copy(RUN / 's163-legacy' / 'l.db')
         before = db_dump(legacy)
         s = Server(legacy, find_free_port({PORT, SMTP_PORT})).start(); s.stop()
-        after = db_dump(legacy, {'budget_items': ('budget_code',)})
-        with closing_db(legacy) as db: codes = {r[0] for r in db.execute('SELECT budget_code FROM budget_items')}
-        R.check(f'#163 舊資料庫升級為 user_version={CUR}、補上 budget_code', db_version(legacy) == CUR and codes <= {''}, (db_version(legacy), codes))
-        R.check('#163 舊資料庫升級後各表內容不變', after == before, [t for t in before if before[t] != after.get(t)])
+        after = db_dump(legacy)
+        with closing_db(legacy) as db: has_col = 'budget_code' in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')}
+        R.check(f'#163 舊資料庫升級為 user_version={CUR}、建立空的預算編號表（#205）', db_version(legacy) == CUR and not has_col and after.get('budget_codes') == [], (db_version(legacy), has_col, after.get('budget_codes')))
+        R.check('#163 舊資料庫升級後各表內容不變', {k: v for k, v in after.items() if k != 'budget_codes'} == before, [t for t in before if before[t] != after.get(t)])
         ups = upgrade_names(legacy.parent)
         R.check(f'#163 升級前產生 1 份「升級前_v0至v{CUR}」備份，內容為升級前', len(ups) == 1 and f'_升級前_v0至v{CUR}' in ups[0] and db_version(legacy.parent / '備份' / ups[0]) == 0 and db_dump(legacy.parent / '備份' / ups[0]) == before, ups)
         s = Server(legacy, find_free_port({PORT, SMTP_PORT})).start(); s.stop()
@@ -1022,7 +1142,7 @@ def check_163(main_pid):
         old181.apply_action({'op': 'budget_save', 'data': dict(project_id=opid, source='補助款', owner='甲組', subject='印刷費', category='業務費', initial=300)})
         old_before = db_dump(d3 / 'o.db')
         new_app.DB_PATH = d3 / 'o.db'; new_app.initialize()
-        R.check('#163 改版前程式（e18916f）建立的資料庫升級後資料完整', db_version(d3 / 'o.db') == CUR and db_dump(d3 / 'o.db', {'budget_items': ('budget_code',)}) == old_before and len(upgrade_names(d3)) == 1, (db_version(d3 / 'o.db'), upgrade_names(d3)))
+        R.check('#163 改版前程式（e18916f）建立的資料庫升級後資料完整', db_version(d3 / 'o.db') == CUR and {k: v for k, v in db_dump(d3 / 'o.db').items() if k != 'budget_codes'} == old_before and len(upgrade_names(d3)) == 1, (db_version(d3 / 'o.db'), upgrade_names(d3)))
 
         # 4. injected failing migration: file unchanged, version unchanged, backup kept
         d4 = legacy_copy(RUN / 's163-inject' / 'i.db'); h4 = file_hash(d4)
@@ -1074,7 +1194,7 @@ def check_163(main_pid):
     ups_before = upgrade_names(RUN)
     old_backup = legacy_copy(RUN / 's163-restore' / 'r.db')
     res = c.post('/api/restore', {'data': base64.b64encode(old_backup.read_bytes()).decode(), 'confirm_ledger_issues': True})
-    with closing_db(srv.db) as db: has_code = 'budget_code' in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')}
+    with closing_db(srv.db) as db: has_code = 'budget_code' not in {r[1] for r in db.execute('PRAGMA table_info(budget_items)')} and db.execute("SELECT 1 FROM sqlite_master WHERE name='budget_codes'").fetchone() is not None
     R.check(f'#163 還原舊版（0）備份後自動升級為 {CUR}、資料一致、留下升級前備份', res.get('ok') and db_version(srv.db) == CUR and has_code and codes_now() == state and len(upgrade_names(RUN)) == len(ups_before) + 1, (res, db_version(srv.db), has_code))
 
     # 8. upgrade-backup retention 5, listing reason
@@ -1136,10 +1256,12 @@ def check_184():
     d = RUN / 's184-migrate'; d.mkdir(exist_ok=True); copy = d / 'm.db'; copy.write_bytes(c.get('/api/backup')[2])
     with closing_db(copy) as db:
         ids = [r[0] for r in db.execute('SELECT id FROM projects ORDER BY id')][:3]
-        db.execute('PRAGMA user_version=1')
+        to_pre205_layout(db, 1)  # #205: version 1 kept the code on each budget item
         db.execute('UPDATE projects SET code=? WHERE id=?', ('COL-1', ids[0])); db.execute('UPDATE projects SET code=? WHERE id=?', (fullwidth('COL-1'), ids[1]))
         db.execute('UPDATE projects SET code=?, phone=?, email=? WHERE id=?', (fullwidth('ABC-9'), fullwidth('02-9999'), fullwidth('p@example.test'), ids[2]))
-        bid = db.execute('SELECT MIN(id) FROM budget_items').fetchone()[0]; db.execute('UPDATE budget_items SET budget_code=? WHERE id=?', (fullwidth('TJ2-9'), bid))
+        bid = db.execute('SELECT MIN(id) FROM budget_items').fetchone()[0]
+        db.execute('''UPDATE budget_items SET budget_code=? WHERE id IN (SELECT b.id FROM budget_items b JOIN budget_items x ON x.id=? AND b.project_id=x.project_id
+            AND b.funding_source_id=x.funding_source_id AND b.budget_attribute_id=x.budget_attribute_id AND b.budget_subject_id=x.budget_subject_id)''', (fullwidth('TJ2-9'), bid))
         recid = db.execute('SELECT MIN(id) FROM email_recipients').fetchone()[0]; db.execute('UPDATE email_recipients SET email=? WHERE id=?', (fullwidth('r@example.test'), recid))
         db.execute('UPDATE email_smtp_settings SET username=?, sender_email=?, host=? WHERE id=1', (fullwidth('user@example.test'), fullwidth('sender@example.test'), fullwidth('127.0.0.1')))
         db.commit()
@@ -1151,17 +1273,19 @@ def check_184():
             ver = db.execute('PRAGMA user_version').fetchone()[0]
             codes = {r['id']: r['code'] for r in db.execute('SELECT id,code FROM projects')}
             p2 = db.execute('SELECT phone,email FROM projects WHERE id=?', (ids[2],)).fetchone()
-            bcode = db.execute('SELECT budget_code FROM budget_items WHERE id=?', (bid,)).fetchone()[0]
+            bcode = db.execute('''SELECT bc.code FROM budget_items b JOIN budget_codes bc ON bc.project_id=b.project_id AND bc.funding_source_id=b.funding_source_id
+                AND bc.budget_attribute_id=b.budget_attribute_id AND bc.budget_subject_id=b.budget_subject_id WHERE b.id=?''', (bid,)).fetchone()
+            bcode = bcode[0] if bcode else None
             remail = db.execute('SELECT email FROM email_recipients WHERE id=?', (recid,)).fetchone()[0]
             smtp = db.execute('SELECT username,sender_email,host FROM email_smtp_settings WHERE id=1').fetchone()
             settings = {r['key']: r['value'] for r in db.execute("SELECT key,value FROM app_settings WHERE key LIKE 'schema_v2_%' OR key='smtp_install_id'")}
             names_after = {r[0]: r[1] for r in db.execute('SELECT id,name FROM projects')}
-        R.check('#184 版本 1 升級為版本 2', ver == 2, ver)
+        R.check(f'#184 版本 1 升級為版本 {new_app.SCHEMA_VERSION}（經過 1→2）', ver == new_app.SCHEMA_VERSION, ver)
         R.check('#184 升級轉換預算編號、專案編號／電話／Email、收件人 Email、寄件設定', bcode == 'TJ2-9' and codes[ids[2]] == 'ABC-9' and tuple(p2) == ('02-9999', 'p@example.test') and remail == 'r@example.test' and tuple(smtp) == ('user@example.test', 'sender@example.test', '127.0.0.1'), (bcode, codes[ids[2]], tuple(p2), remail, tuple(smtp)))
         R.check('#184 專案編號轉換後撞名：兩者保留原樣並記錄、升級成功', codes[ids[0]] == 'COL-1' and codes[ids[1]] == fullwidth('COL-1') and sorted(json.loads(settings.get('schema_v2_skipped_project_codes', '[]'))) == sorted(['COL-1', fullwidth('COL-1')]), (codes[ids[0]], codes[ids[1]], settings.get('schema_v2_skipped_project_codes')))
         R.check('#184 升級不改專案名稱等自由文字', names_after == names_before)
-        ups = sorted(n for n in backup_names(d / '備份') if '_升級前_v1至v2' in n)
-        R.check('#184 升級前產生「升級前_v1至v2」備份', len(ups) == 1, sorted(backup_names(d / '備份')))
+        ups = sorted(n for n in backup_names(d / '備份') if f'_升級前_v1至v{new_app.SCHEMA_VERSION}' in n)
+        R.check(f'#184 升級前產生「升級前_v1至v{new_app.SCHEMA_VERSION}」備份', len(ups) == 1, sorted(backup_names(d / '備份')))
         alias = json.loads(settings.get('schema_v2_smtp_credential_alias', '{}'))
         accounts = new_app.smtp_credential_accounts('user@example.test')
         R.check('#184 寄件帳號轉換後保留舊憑證索引對照（升級後仍找得到原密碼）', alias == {'current': 'user@example.test', 'previous': fullwidth('user@example.test')} and accounts == [new_app._smtp_account_for_install(settings['smtp_install_id'], 'user@example.test'), new_app._smtp_account_for_install(settings['smtp_install_id'], fullwidth('user@example.test'))], (alias, accounts))
@@ -1223,7 +1347,7 @@ try:
     R.check('預算合計 = 3,000,000', sum(b['initial'] for b in budgets(P)) == 3000000, sum(b['initial'] for b in budgets(P)))
     main_before = sorted((b['id'], b['initial'], b['budget_code']) for b in budgets(P))
     res = c.act('import_budget', project_id=P, rows=pv['rows'], filenames=pv['filenames'], confirm_new_options=True)
-    R.check('#181 重複匯入同一預算（同金額、無編號）全部列為不變、資料庫不變', (res.get('added_count'), res.get('updated_count'), res.get('unchanged_count')) == (0, 0, 80) and sorted((b['id'], b['initial'], b['budget_code']) for b in budgets(P)) == main_before, res)
+    R.check('#181 重複匯入同一預算（同金額、無編號）全部列為不變、資料庫不變', (res.get('added_count'), res.get('unchanged_count'), res.get('code_new_count'), res.get('code_changed_count')) == (0, 80, 0, 0) and sorted((b['id'], b['initial'], b['budget_code']) for b in budgets(P)) == main_before, res)
 
     PX = mkproject('P-REJ1')
     pv = c.post('/api/preview', {'project_id': PX, 'files': [Client.file(X / '01_預算超過專案總額.csv')]})
@@ -2370,6 +2494,7 @@ try:
     check_164(c.project('P-MAIN')['id'])
     check_163(c.project('P-MAIN')['id'])
     check_184()
+    check_205()
     check_186_187()
     check_191()
     check_192()

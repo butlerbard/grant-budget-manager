@@ -377,6 +377,86 @@ function choiceDialog({title,lines,buttons,focus}){
   back.querySelectorAll('[data-choice-index]')[focusIndex<0?buttons.length-1:focusIndex]?.focus();
  });
 }
+// #205: one budget code per source + attribute + subject, shared by every unit.
+function budgetCombos(){
+ const map=new Map();
+ for(const x of budgets()){
+  const key=JSON.stringify([x.source,x.category,x.subject]);
+  let g=map.get(key);
+  if(!g){g={key,source:x.source,category:x.category,subject:x.subject,code:'',units:new Set()};map.set(key,g)}
+  g.units.add(x.owner);
+  if(x.budget_code)g.code=x.budget_code;
+ }
+ const zh=(a,b)=>String(a).localeCompare(String(b),'zh-Hant',{numeric:true});
+ return [...map.values()].sort((a,b)=>(!a.code-!b.code)||zh(a.code,b.code)||zh(a.source,b.source)||zh(a.category,b.category)||zh(a.subject,b.subject));
+}
+function budgetComboCode(source,category,subject){
+ return budgetCombos().find(g=>g.source===source&&g.category===category&&g.subject===subject)?.code||'';
+}
+function budgetCodeConflict(code,source,category,subject){
+ if(!code)return '';
+ const other=budgetCombos().find(g=>g.code&&g.code.toLowerCase()===code.toLowerCase()&&!(g.source===source&&g.category===category&&g.subject===subject));
+ return other?`「${code}」已用於 ${other.source}／${other.category}／${other.subject}，請改用其他編號。`:'';
+}
+// Resolves to the new code ('' clears it) or null when cancelled. onConfirm may throw to keep the dialog open with the message.
+function budgetCodeDialog({source,category,subject,code='',units=0,onConfirm}){
+ return new Promise(resolve=>{
+  const back=document.createElement('div');
+  back.className='modal-back choice-dialog-back budget-code-back';
+  back.innerHTML=`<section class="modal budget-code-dialog" role="dialog" aria-modal="true" aria-labelledby="budgetCodeTitle" tabindex="-1">`
+   +`<div class="modal-head"><h2 id="budgetCodeTitle">${code?'編輯預算編號':'設定預算編號'}</h2><button type="button" class="modal-close" aria-label="關閉" data-code-close>×</button></div>`
+   +`<div class="field"><label>經費類別／經費屬性／預算科目</label><div class="code-readout">${esc(source)}／${esc(category)}／${esc(subject)}</div></div>`
+   +`<div class="field"><label for="budgetCodeInput">預算編號（選填）</label><input id="budgetCodeInput" maxlength="50" autocomplete="off" value="${esc(code)}"></div>`
+   +`<div class="note warn" role="alert" data-code-error hidden></div>`
+   +(units?`<p class="hint">使用此科目的 ${units} 個單位都會顯示這個編號。</p>`:'')
+   +`<div class="modal-confirm-actions"><button type="button" class="ghost" data-code-close>取消</button><button type="button" class="primary" data-code-ok>${onConfirm?'儲存':'確定'}</button></div></section>`;
+  const input=back.querySelector('#budgetCodeInput');
+  const error=back.querySelector('[data-code-error]');
+  const ok=back.querySelector('[data-code-ok]');
+  const previous=document.activeElement;
+  const showError=message=>{error.textContent=message;error.hidden=!message};
+  const check=()=>{
+   const value=foldHalfwidth(input.value).trim();
+   const message=value.length>50?'預算編號最多 50 字':budgetCodeConflict(value,source,category,subject);
+   showError(message);
+   return message?null:value;
+  };
+  const finish=value=>{document.removeEventListener('keydown',onKey,true);back.remove();previous?.focus?.();resolve(value)};
+  const confirmCode=async()=>{
+   const value=check();
+   if(value===null){input.focus();return}
+   ok.disabled=true;
+   try{if(onConfirm)await onConfirm(value);finish(value)}
+   catch(e){showError(e.message);input.focus()}
+   finally{if(ok.isConnected)ok.disabled=false}
+  };
+  const onKey=event=>{
+   if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();finish(null)}
+   else if((event.ctrlKey&&event.key.toLowerCase()==='s')||(event.key==='Enter'&&event.target===input&&!event.isComposing&&event.keyCode!==229)){event.preventDefault();event.stopImmediatePropagation();confirmCode()}
+   else if(event.key==='Tab'){
+    const controls=[...back.querySelectorAll('input,button:not([disabled])')],first=controls[0],last=controls.at(-1);
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus()}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}
+   }
+  };
+  back.querySelectorAll('[data-code-close]').forEach(button=>button.onclick=()=>finish(null));
+  ok.onclick=confirmCode;
+  input.addEventListener('input',check);
+  document.addEventListener('keydown',onKey,true);
+  $('#modalRoot').append(back);
+  input.focus();input.select();
+ });
+}
+async function editBudgetCode(key){
+ const g=budgetCombos().find(item=>item.key===decodeURIComponent(key));
+ if(!g){toast('找不到這個科目，請重新整理');return}
+ const saved=await budgetCodeDialog({source:g.source,category:g.category,subject:g.subject,code:g.code,units:g.units.size,onConfirm:async code=>{
+  await api({op:'budget_code_save',data:{project_id:S.project,source:g.source,category:g.category,subject:g.subject,budget_code:code}});
+ }});
+ if(saved===null)return;
+ await load();
+ toast(saved?'預算編號已儲存':'已取消預算編號');
+}
 function closeModalCore(force=false){
  const finish=()=>{const wasOpen=!!$('#modalRoot .modal');$('#modalRoot').innerHTML='';modalDirty=false;if(wasOpen&&modalPageLock){modalPageLock=false;unlockBackgroundPage();modalReturnFocus?.focus?.();modalReturnFocus=null}return wasOpen};
  if(!force&&modalDirty&&!modalSaving)return choiceDialog({title:'放棄未儲存的變更？',lines:['表單有尚未儲存的內容，關閉後會遺失。'],buttons:[{label:'繼續編輯',value:'cancel',className:'ghost'},{label:'放棄變更',value:'discard',className:'danger'}],focus:'cancel'}).then(value=>value==='discard'?finish():false);
@@ -769,14 +849,23 @@ function projectModal(id){const p=id?S.data.projects.find(x=>x.id==id):{};modal(
 $('#projectPick').addEventListener('change',()=>queueMicrotask(()=>{S.flowReport=null;S.importPreview=null;S.expenseImportPreview=null;S.transferImportPreview=null;S.transferImportReview=null;render()}));
 
 function setOptionWorkspaceTab(kind){
- const valid=['owner','source','category','subject'];if(!valid.includes(kind))return;S.optionTab=kind;render();$('#option-tab-'+kind)?.focus({preventScroll:true})
+ const valid=['owner','source','category','subject','codes'];if(!valid.includes(kind))return;S.optionTab=kind;render();$('#option-tab-'+kind)?.focus({preventScroll:true})
 }
 function viewOptions(){
  const kinds=[['owner','單位','經費所屬負責單位或人員'],['source','經費類別','補助款、自籌款等經費來源'],['category','經費屬性','人事費、業務費、資本門等分類'],['subject','預算科目','']],active=S.optionTab||'owner',[kind,label,desc]=kinds.find(item=>item[0]===active)||kinds[0];
  let html=pageHead('選項資料','管理下拉選單選項；按「＋ 新增多筆選項」開始。',`<button class="primary" onclick="optionBatchModal()">＋ 新增多筆選項</button>`);
  html+='<section class="panel tab-workspace option-workspace"><nav class="workspace-tabs option-workspace-tabs" role="tablist" aria-label="選項資料類別">';
- html+=kinds.map(([tabKey,tabLabel])=>`<button type="button" class="workspace-tab option-tab" role="tab" aria-selected="${tabKey===kind}" tabindex="${tabKey===kind?0:-1}" id="option-tab-${tabKey}" aria-controls="option-active-panel" data-option-tab="${tabKey}" onclick="setOptionWorkspaceTab('${tabKey}')">${tabLabel} ${tabCount(optList(tabKey).length)}</button>`).join('');
+ const codeTab=active==='codes',combos=budgetCombos();
+ html+=kinds.map(([tabKey,tabLabel])=>`<button type="button" class="workspace-tab option-tab" role="tab" aria-selected="${!codeTab&&tabKey===kind}" tabindex="${!codeTab&&tabKey===kind?0:-1}" id="option-tab-${tabKey}" aria-controls="option-active-panel" data-option-tab="${tabKey}" onclick="setOptionWorkspaceTab('${tabKey}')">${tabLabel} ${tabCount(optList(tabKey).length)}</button>`).join('');
+ html+=`<button type="button" class="workspace-tab option-tab" role="tab" aria-selected="${codeTab}" tabindex="${codeTab?0:-1}" id="option-tab-codes" aria-controls="option-active-panel" data-option-tab="codes" onclick="setOptionWorkspaceTab('codes')">科目編號 ${tabCount(combos.length)}</button>`;
  html+='</nav>';
+ if(codeTab){
+  // #205: rows follow the budget items; no select or delete, only the shared code can be edited.
+  const codeRows=combos.map(g=>`<tr><td>${g.code?esc(g.code):'<span class="muted">尚未設定</span>'}</td><td>${esc(g.source)}</td><td>${esc(g.category)}</td><td>${esc(g.subject)}</td><td class="num">${g.units.size}</td><td><button type="button" class="smallbtn" onclick="editBudgetCode('${encodeURIComponent(g.key).replace(/'/g,'%27')}')">編輯</button></td></tr>`).join('');
+  const codeHeaders=['預算編號','經費類別','經費屬性','預算科目','使用單位數','操作'];
+  html+=`<div class="workspace-panel-body option-tab-panel" id="option-active-panel" role="tabpanel" aria-labelledby="option-tab-codes"><p class="hint option-section-note">每個「經費類別＋經費屬性＋預算科目」一個編號，各單位共用。清單依預算明細自動產生。</p>${table(codeHeaders,codeRows||'<tr><td colspan="6" class="empty">尚無預算明細</td></tr>',{key:`options:codes:${codeHeaders.join('|')}`,align:{使用單位數:'center'}})}</div></section>`;
+  return html;
+ }
  const vals=optList(kind),rows=vals.map(v=>{const ref=(S.data.optionRows||[]).find(x=>x.project_id==S.project&&x.kind===kind&&x.value===v);return `<tr><td><input class="option-${kind}-select option-select" type="checkbox" value="${ref?.id||''}" ${ref?'':'disabled'} onchange="updateBulkCount('option-${kind}')" aria-label="選取 ${esc(v)}"></td><td>${esc(v)}</td><td>${ref?`<button type="button" class="smallbtn" onclick="event.stopPropagation();optionModal(${ref.id})">編輯</button>`:`<span class="muted">由既有資料帶入</span>`}</td></tr>`}).join('');
  const headers=['選取',label,'操作'];
  html+=`<div class="workspace-panel-body option-tab-panel" id="option-active-panel" role="tabpanel" aria-labelledby="option-tab-${kind}"><p class="hint option-section-note">${esc(desc||`${vals.length} 個選項`)}</p>${bulkToolbar('option-'+kind,`<button type="button" class="danger" onclick="deleteSelectedOptions('${kind}')">刪除</button>`)}${table(headers,rows||'<tr><td colspan="3" class="empty">尚無選項</td></tr>',{key:`options:${kind}:${headers.join('|')}`,selectAll:`option-${kind}-select`})}</div></section>`;
@@ -942,7 +1031,7 @@ async function sendEmailReports(){
 
 // Consistent, modal-based import workflow shared by budget, reimbursement and transfer imports.
 const importWizardConfig={
- budget:{page:'import',title:'匯入預算明細',heading:'匯入預算明細',template:'/api/template.csv',templateName:'預算匯入範本.csv',accept:'.xlsx,.xlsm,.csv',formats:'CSV、XLSX、XLSM',description:'每列代表一筆單位預算明細。',instructions:['必填欄位：經費類別、單位、經費屬性、預算科目、初始預算。預算編號選填；舊範本也可匯入。','既有預算明細的初始預算相同時，可更新非空白的預算編號；金額不同時請到表單修改。','初始預算須為整數元；100.0 可接受，100.5 會被拒絕。匯入後的預算明細合計不得超過專案經費總額。'],mode:'<label>匯入方式 <span class="field-mark required">必填</span><select id="importMode"><option value="append">新增資料或更新編號</option><option value="replace">取代本專案全部預算</option></select><ul class="hint hint-list"><li>同組合、同金額：可更新編號</li><li>編號空白：不清除既有編號</li><li>取代：刪除本專案全部預算；已有核銷或流用紀錄時不可取代</li></ul>'},
+ budget:{page:'import',title:'匯入預算明細',heading:'匯入預算明細',template:'/api/template.csv',templateName:'預算匯入範本.csv',accept:'.xlsx,.xlsm,.csv',formats:'CSV、XLSX、XLSM',description:'每列代表一筆單位預算明細。',instructions:['必填欄位：經費類別、單位、經費屬性、預算科目、初始預算。預算編號選填；舊範本也可匯入。','預算編號跟著「經費類別＋經費屬性＋預算科目」，各單位共用：同一科目各列要填相同編號，且不可和其他科目重複。','既有預算明細的初始預算相同時，可更新非空白的預算編號；金額不同時請到表單修改。','初始預算須為整數元；100.0 可接受，100.5 會被拒絕。匯入後的預算明細合計不得超過專案經費總額。'],mode:'<label>匯入方式 <span class="field-mark required">必填</span><select id="importMode"><option value="append">新增資料或更新編號</option><option value="replace">取代本專案全部預算</option></select><ul class="hint hint-list"><li>同組合、同金額：可更新編號（同科目各單位一起更新）</li><li>編號空白：不清除既有編號</li><li>取代：刪除本專案全部預算；已有核銷或流用紀錄時不可取代</li></ul>'},
  expense:{page:'import-expenses',title:'匯入核銷紀錄',heading:'匯入核銷紀錄',template:'/api/expense-template.csv',templateName:'核銷匯入範本.csv',accept:'.xlsx,.xlsm,.csv',formats:'CSV、XLSX、XLSM',description:'每列代表一筆核銷明細。',instructions:['必填：經費類別、單位、預算科目、經費屬性、核銷金額；四項選項都必須已在本專案建立。','若找不到四項資料完全相符的預算明細，預覽會列出該列內容；確認匯入後，系統會建立初始預算 0 元明細，再儲存核銷紀錄。','選填：登錄日期、憑證日期、批次說明、付款對象、分配金額、備註；登錄日期或憑證日期留白，或登錄日期晚於今天時，資料標示為待核銷。付款對象與分配金額須一起留白；若有填寫，分配金額合計須等於核銷金額。核銷金額可為 0。'],mode:'<label>批次處理方式 <span class="field-mark required">必填</span><select id="expenseBatchMode"><option value="separate">每列獨立成批次（預設）</option><option value="merge">合併批次說明與登錄日期均相同的資料</option></select><div class="hint">只有批次說明與登錄日期都相同且非空白的列才會合併。</div>'},
  transfer:{page:'import-transfers',title:'匯入流用紀錄',heading:'匯入流用紀錄',template:'/api/transfer-template.csv',templateName:'流用匯入範本.csv',accept:'.csv,.xlsx,.xlsm',formats:'CSV、XLSX、XLSM',description:'每列代表一筆經費流用。',instructions:['必填：流用日期、經費類別、流出單位、流出預算科目、流出經費屬性、流入單位、流入預算科目、流入經費屬性、流用金額。','選填：備註。','流出與流入欄位須分別對應本專案預算明細；流入預算明細不存在時，系統會先提示將建立 0 元預算明細；只有確認後才會匯入。'],mode:''}
 };
@@ -986,7 +1075,7 @@ function budgetImportPreviewRows(w){
  const additions=v.new_options||{},names={source:'經費類別',owner:'單位',category:'經費屬性',subject:'預算科目'},any=Object.values(additions).some(x=>x?.length);
  const newOptions=any?`<div class="note"><b>確認匯入時會新增下列選項：</b>${Object.entries(names).filter(([k])=>additions[k]?.length).map(([k,n])=>`<div>${n}：${additions[k].map(esc).join('、')}</div>`).join('')}</div>`:'<div class="note">沒有新的經費類別、單位、經費屬性或預算科目需要新增。</div>';
  const preview=rows.slice(0,100).map(r=>`<tr><td>${esc(r.budget_code||'')}</td><td>${esc(r.source)}</td><td>${esc(r.owner)}</td><td>${esc(r.category)}</td><td>${esc(r.subject)}</td><td class="num">${money(r.initial)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">沒有資料</td></tr>';
- return `<div class="note">新增 ${v.added_count||0} 筆、更新編號 ${v.updated_count||0} 筆、不變 ${v.unchanged_count||0} 筆</div>${newOptions}${table(['預算編號','經費類別','單位','經費屬性','預算科目','初始預算'],preview,{key:'import:budget-preview',align:{初始預算:'right'}})}${rows.length>100?`<p class="hint">預覽前 100 列；共 ${rows.length} 列。</p>`:''}`;
+ return `<div class="note">新增 ${v.added_count||0} 筆、不變 ${v.unchanged_count||0} 筆；編號：新設定 ${v.code_new_count||0} 個科目、變更 ${v.code_changed_count||0} 個科目</div>${newOptions}${table(['預算編號','經費類別','單位','經費屬性','預算科目','初始預算'],preview,{key:'import:budget-preview',align:{初始預算:'right'}})}${rows.length>100?`<p class="hint">預覽前 100 列；共 ${rows.length} 列。</p>`:''}`;
 }
 function importWizardCanConfirm(w){return !(w.errors||[]).length}
 function confirmImportWizard(){const w=S.importWizard;if(!w||!importWizardCanConfirm(w))return;if(w.kind==='budget')return confirmWizardBudget();if(w.kind==='expense')return confirmWizardExpense();return confirmWizardTransfer()}
@@ -999,8 +1088,37 @@ function closeModal(force=false){if(S.importWizard){closeImportWizard();return}c
 
 // A budget row can share its source, unit, and subject with another row when
 // its attribute differs. Keep the attribute as the final disambiguating choice.
-function budgetModal(id){const b=id?budgets().find(x=>x.id==id):{};modal(id?'編輯預算':'新增預算',`<form id="budgetForm" class="formgrid">${hidden('id',b.id||'')}${hidden('project_id',S.project)}${field('預算編號（選填）','budget_code',b.budget_code||'')}${selectField('經費類別','source',b.source||'',sources,true,true)}${selectField('單位','owner',b.owner||'',optList('owner'),true,true)}${selectField('經費屬性','category',b.category||'',optList('category'),true,true)}${selectField('預算科目','subject',b.subject||'',optList('subject'),true,true)}${field('初始預算','initial',b.initial??'',true,'number')}</form><p class="hint">選項建錯，或要一次建立、修改多筆，請到<button type="button" class="inline-link" onclick="openBudgetOptions()">「選項資料」</button>頁處理。</p>`,async()=>{await api({op:'budget_save',data:formData('#budgetForm')});if(id){closeModal();await load();toast('預算已儲存');return}await load();const f=$('#budgetForm');setChoiceValue(f.elements.subject,'');f.elements.initial.value='';f.elements.budget_code.value='';f.dataset.budgetCodeTyped='';modalDirty=false;f.elements.subject.focus();toast('已儲存，可繼續新增');return false});const f=$('#budgetForm');f.elements.budget_code.maxLength=50;f.elements.budget_code.addEventListener('input',()=>{f.dataset.budgetCodeTyped='1'});const suggest=()=>{if(id||f.dataset.budgetCodeTyped||f.elements.budget_code.value.trim())return;const {source,category,subject}=f.elements;if(!source.value||!category.value||!subject.value)return;const codes=[...new Set(budgets().filter(x=>x.source===source.value&&x.category===category.value&&x.subject===subject.value&&x.budget_code).map(x=>x.budget_code))];if(codes.length===1)f.elements.budget_code.value=codes[0]};f.addEventListener('change',suggest);f.addEventListener('input',e=>{if(e.target!==f.elements.budget_code)suggest()})}
-async function openBudgetOptions(){if(!await closeModal())return;S.page='options';saveRoute();render()}
+function budgetModal(id){const b=id?budgets().find(x=>x.id==id):{};modal(id?'編輯預算':'新增預算',`<form id="budgetForm" class="formgrid">${hidden('id',b.id||'')}${hidden('project_id',S.project)}${hidden('budget_code','')}${selectField('經費類別','source',b.source||'',sources,true,true)}${selectField('單位','owner',b.owner||'',optList('owner'),true,true)}${selectField('經費屬性','category',b.category||'',optList('category'),true,true)}${selectField('預算科目','subject',b.subject||'',optList('subject'),true,true)}<div class="field budget-code-field"><label>預算編號</label><div class="code-readout" id="budgetCodeReadout"></div></div>${field('初始預算','initial',b.initial??'',true,'number')}</form><p class="hint">選項建錯，或要一次建立、修改多筆，請到<button type="button" class="inline-link" onclick="openBudgetOptions()">「選項資料」</button>頁處理。</p>`,async()=>{await api({op:'budget_save',data:formData('#budgetForm')});if(id){closeModal();await load();toast('預算已儲存');return}await load();const f=$('#budgetForm');setChoiceValue(f.elements.subject,'');f.elements.initial.value='';f.elements.budget_code.value='';refreshBudgetCodeField(f);modalDirty=false;f.elements.subject.focus();toast('已儲存，可繼續新增');return false});
+ const f=$('#budgetForm');
+ f.addEventListener('change',()=>refreshBudgetCodeField(f));
+ f.addEventListener('input',()=>refreshBudgetCodeField(f));
+ refreshBudgetCodeField(f);
+}
+// #205: the code is shown, not typed. A combination without a code gets「設定編號」; the value is saved with the budget item.
+function refreshBudgetCodeField(f){
+ const readout=f?.querySelector('#budgetCodeReadout');
+ if(!readout)return;
+ const source=f.elements.source.value,category=f.elements.category.value,subject=f.elements.subject.value,pending=f.elements.budget_code;
+ const key=JSON.stringify([source,category,subject]);
+ if(pending.value&&f.dataset.codeCombo!==key)pending.value='';
+ const saved=source&&category&&subject?budgetComboCode(source,category,subject):'';
+ if(saved)pending.value='';
+ // Re-render only when the shown state changes: a blur/change fired by pressing the button must not replace the button mid-click.
+ const state=JSON.stringify([key,saved,pending.value,!!(source&&category&&subject)]);
+ if(readout.dataset.state===state)return;
+ readout.dataset.state=state;
+ if(!source||!category||!subject){readout.innerHTML='<span class="muted">選完類別、屬性、科目後顯示</span>';return}
+ if(saved){readout.textContent=saved;return}
+ readout.innerHTML=pending.value?`${esc(pending.value)}　<button type="button" class="smallbtn" data-code-set>修改</button>`:`<span class="muted">尚未設定</span>　<button type="button" class="smallbtn" data-code-set>設定編號</button>`;
+ readout.querySelector('[data-code-set]').onclick=async()=>{
+  const value=await budgetCodeDialog({source,category,subject,code:pending.value});
+  if(value===null)return;
+  pending.value=value;f.dataset.codeCombo=key;modalDirty=true;
+  refreshBudgetCodeField(f);
+  readout.querySelector('[data-code-set]')?.focus();
+ };
+}
+async function openBudgetOptions(){if(!await closeModal())return;S.page='options';if(S.optionTab==='codes')S.optionTab='owner';saveRoute();render()}
 
 function showTransferBudgetCreateConfirmation(items){return new Promise(resolve=>{const back=document.createElement('div');back.className='modal-back expense-budget-confirm-back';const list=items.map(x=>`<li>${esc(x.source)}／${esc(x.to_owner)}／${esc(x.to_category)}／${esc(x.to_subject)}</li>`).join('');back.innerHTML=`<section class="modal expense-budget-confirm" role="alertdialog" aria-modal="true" aria-labelledby="transferBudgetConfirmTitle" tabindex="-1"><div class="modal-head"><h2 id="transferBudgetConfirmTitle">建立流入預算明細？</h2></div><p>以下流入單位尚無相符的預算明細；確認後會以初始預算 <b>0 元</b> 建立${items.length>1?` ${items.length} 筆`:'一筆'}明細，再儲存流用資料：</p><div class="expense-budget-confirm-items"><ul>${list}</ul></div><div class="expense-budget-confirm-actions"><button type="button" class="ghost" data-confirm="cancel">返回</button><button type="button" class="primary" data-confirm="accept">確認建立並儲存</button></div></section>`;const finish=value=>{document.removeEventListener('keydown',onKey,true);back.remove();$('#saveModal')?.focus();resolve(value)};const onKey=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(false)}else if(e.key==='Tab'&&back.contains(e.target)){const controls=[...back.querySelectorAll('button:not(:disabled)')],first=controls[0],last=controls.at(-1);if(e.shiftKey&&e.target===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&e.target===last){e.preventDefault();first.focus()}}};back.querySelector('[data-confirm="cancel"]').addEventListener('click',()=>finish(false));back.querySelector('[data-confirm="accept"]').addEventListener('click',()=>finish(true));document.addEventListener('keydown',onKey,true);$('#modalRoot').append(back);back.querySelector('[data-confirm="cancel"]').focus()});if(!confirmed&&save){save.disabled=false;save.focus()}return confirmed}
 function missingTransferTargets(rows){const existing=new Set(budgets().map(x=>JSON.stringify([x.source,x.owner,x.subject,x.category]))),items=new Map();for(const x of rows||[]){const key=JSON.stringify([x.source,x.to_owner,x.to_subject,x.to_category]);if(!existing.has(key))items.set(key,{source:x.source,to_owner:x.to_owner,to_subject:x.to_subject,to_category:x.to_category})}return [...items.values()]}

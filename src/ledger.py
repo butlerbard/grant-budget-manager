@@ -316,8 +316,14 @@ def execution_ratio(spent,budget):
 
 
 def totals(db, project_id):
-    rows=db.execute("""
-      SELECT b.*,fs.name AS source_label,u.name AS owner_label,bs.name AS subject_label,ba.name AS category_label,
+    # #205: codes live in budget_codes. A backup from before #205 is checked (restore) before it is upgraded,
+    # so read the code only when the table exists.
+    has_code_table=bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='budget_codes'").fetchone())
+    code_select="COALESCE(bc.code,'')" if has_code_table else "''"
+    code_join="""LEFT JOIN budget_codes bc ON bc.project_id=b.project_id AND bc.funding_source_id=b.funding_source_id
+        AND bc.budget_attribute_id=b.budget_attribute_id AND bc.budget_subject_id=b.budget_subject_id""" if has_code_table else ''
+    rows=db.execute(f"""
+      SELECT b.*,{code_select} AS budget_code,fs.name AS source_label,u.name AS owner_label,bs.name AS subject_label,ba.name AS category_label,
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.to_budget_item_id=b.id AND t.status='executed'),0) AS incoming,
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='executed'),0) AS outgoing,
         COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.from_budget_item_id=b.id AND t.status='planned'),0) AS reserved_out,
@@ -329,6 +335,7 @@ def totals(db, project_id):
       LEFT JOIN units u ON u.id=b.unit_id
       LEFT JOIN budget_subjects bs ON bs.id=b.budget_subject_id
       LEFT JOIN budget_attributes ba ON ba.id=b.budget_attribute_id
+      {code_join}
       WHERE b.project_id=? ORDER BY source_label,subject_label,owner_label
     """,(project_id,)).fetchall()
     result=[]

@@ -1393,6 +1393,10 @@ body.table-workspace-page #content .table-component[data-horizontal-overflow="1"
 
 .expense-budget-confirm-back{z-index:var(--z-expense-confirm)}
 .choice-dialog-back{z-index:var(--z-choice-dialog)}
+/* #205 預算編號：表單內唯讀顯示與設定小視窗 */
+.code-readout{min-height:34px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 10px;border-radius:8px;background:var(--soft-surface);overflow-wrap:anywhere}
+.budget-code-dialog{width:min(460px,100%)}
+.budget-code-dialog .note.warn{margin:8px 0 0}
 .expense-budget-confirm{width:min(520px,100%);max-height:calc(90vh - 24px)}
 .expense-budget-confirm p{line-height:1.75;margin:10px 0;color:var(--ink)}
 .expense-budget-confirm-items{max-height:min(28vh,240px);overflow:auto;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--table-surface)}
