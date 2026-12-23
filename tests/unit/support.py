@@ -157,9 +157,9 @@ class LedgerCase(unittest.TestCase):
     def item(self, owner, subject):
         return self.items()[(owner, subject)]
 
-    def cap_base(self, *key):
+    def cap_balance(self, *key):
         with closing(app.connect()) as db:
-            return ledger.cap_state(db, self.pid)['base'][key]
+            return ledger.cap_state(db, self.pid)['balances'][key]
 
 
 class GuardRealDb:

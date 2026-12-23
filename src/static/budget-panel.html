@@ -23,16 +23,16 @@
         <table class="table budget-compare-table">
           <colgroup>
             <col class="subject-column">
-            <col span="6" class="metric-column" id="metricColumns">
+            <col span="4" class="metric-column" id="metricColumns">
           </colgroup>
           <thead>
-            <tr><th class="subject-sticky" rowspan="2" scope="col">預算科目</th><th class="group-heading out-group out-start" id="outGroup" colspan="3">流出：<select id="fromOwner" aria-label="選擇流出單位"><option value="">請選擇單位</option></select></th><th class="group-heading in-group in-start" id="inGroup" colspan="3">流入：<select id="toOwner" aria-label="選擇流入單位"><option value="">請選擇單位</option></select></th></tr>
+            <tr><th class="subject-sticky" rowspan="2" scope="col">預算科目</th><th class="group-heading out-group out-start" id="outGroup" colspan="2">流出：<select id="fromOwner" aria-label="選擇流出單位"><option value="">請選擇單位</option></select></th><th class="group-heading in-group in-start" id="inGroup" colspan="2">流入：<select id="toOwner" aria-label="選擇流入單位"><option value="">請選擇單位</option></select></th></tr>
             <tr id="metricHeaders"></tr>
           </thead>
-          <tbody id="budgetRows"><tr><td colspan="7" class="empty">請先選擇專案條件</td></tr></tbody>
+          <tbody id="budgetRows"><tr><td colspan="5" class="empty">請先選擇專案條件</td></tr></tbody>
         </table>
       </div>
-      <p class="hint budget-panel-notes">紅字「需補」：請先流入補足。</p>
+      <p class="hint budget-panel-notes">可用餘額已計入規劃流入與流出，紅字表示還需補足的金額。</p>
     </section>
   </main>
   <script src="/terms.js"></script>

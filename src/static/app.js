@@ -23,8 +23,6 @@ const expenses=()=>S.data?.expenses.filter(x=>x.project_id==S.project)||[];
 function previewPendingState(x,form=false){if(form)return !validDate(x.submitted_date)||!validDate(x.voucher_date)||isoDate(x.submitted_date)>localToday();const valid=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''));return !x.voided&&(!valid(x.submitted_date)||!valid(x.voucher_date)||x.submitted_date>localToday())}
 // 僅供顯示，以後端為準。
 function budgetExpenseSplit(item,rows=expenses()){const related=rows.filter(x=>Number(x.budget_item_id)===Number(item.id)&&!x.voided);return{confirmed:related.filter(x=>x.status==='confirmed').reduce((sum,x)=>sum+Number(x.amount||0),0),pending:related.filter(x=>x.status==='pending').reduce((sum,x)=>sum+Number(x.amount||0),0)}}
-// #196 規劃流出扣掉「規劃流入補該科目超支」的部分；加總時同一筆錢才不會扣兩次。
-function heldOut(item){return Number(item?.reserved_out||0)-Number(item?.covered_in||0)}
 const transfers=()=>S.data?.transfers.filter(x=>x.project_id==S.project)||[];
 let sources=['補助款','自籌款'];
 async function loadWithBackground(){let r=await fetch('/api/data');if(!r.ok){const failure=await r.json(),error=Error(failure.error||'無法載入專案資料');error.startupError=failure.startup_error;throw error}S.data=await r.json();if(!S.data||!Array.isArray(S.data.projects))throw Error('專案資料格式不正確');if(S.project&&!S.data.projects.some(p=>p.id==S.project))S.project=null;sources=S.data.options?.[String(S.project)]?.source||[];drawProjectPicker();if(S.data.settings?.theme_choice)setTheme(S.data.settings.theme_choice,false);try{const channel=new BroadcastChannel(budgetDataChannel);channel.postMessage({type:'data-updated'});channel.close()}catch{}}
@@ -37,7 +35,11 @@ function fmtRatio(n){return n==null?'—':n===Infinity?'超支':(Math.round(Math
 function spendRatio(spent,budget){return budget>0?spent/budget:spent>0?Infinity:null}
 function rateCell(v){return `<td class="percent ${v===Infinity?'negative':''}">${fmtRatio(v)}</td>`}
 function pageHead(title,sub,actions=''){return `<div class="page-head"><div><div class="eyebrow">PROJECT FINANCE</div><h1>${title}</h1><p>${sub}</p></div><div class="head-actions">${actions}</div></div>`}
-function tableAlignmentPreset(page){const center={選取:'center','🔒':'center',操作:'center'},text={經費類別:'left',經費屬性:'left',預算科目:'left',單位:'left',備註:'left',批次說明:'left'},moneyColumns={初始預算:'right',流入:'right',流出:'right',流用後預算:'right',已核銷:'right',待核銷:'right',帳面餘額:'right',可用餘額:'right',金額:'right',流用金額:'right',核銷金額:'right'};const presets={home:{專案名稱:'left',執行起日:'center',執行迄日:'center',真實執行率:'center',預估執行率:'center'},budget:{...text,...moneyColumns},expenses:{...text,...moneyColumns,登錄日期:'center',憑證日期:'center',刪除時間:'center','經費類別／單位／屬性／科目':'left',付款對象分配:'left',刪除前狀態:'left'},transfers:{...text,...moneyColumns,流用日期:'center','流出單位／預算科目':'left','流入單位／預算科目':'left'},application:{...text,變更前預算:'right',變更後預算:'right',增減:'right'},options:{...text},email:{類型:'left','姓名／稱呼':'left',Email:'left',所屬單位:'left',寄送時間:'left',收件人:'left',結果:'left'}};return {...center,...(presets[page]||{})}}
+function tableAlignmentPreset(page){
+ const center={選取:'center','🔒':'center',操作:'center'},text={經費類別:'left',經費屬性:'left',預算科目:'left',單位:'left',備註:'left',批次說明:'left'},moneyColumns={初始預算:'right',流入:'right',流出:'right',流用後預算:'right',已核銷:'right',待核銷:'right',對帳餘額:'right',可用餘額:'right',金額:'right',流用金額:'right',核銷金額:'right'};
+ const presets={home:{專案名稱:'left',執行起日:'center',執行迄日:'center',真實執行率:'center',預估執行率:'center'},budget:{...text,...moneyColumns},expenses:{...text,...moneyColumns,登錄日期:'center',憑證日期:'center',刪除時間:'center','經費類別／單位／屬性／科目':'left',付款對象分配:'left',刪除前狀態:'left'},transfers:{...text,...moneyColumns,流用日期:'center','流出單位／預算科目':'left','流入單位／預算科目':'left'},application:{...text,變更前預算:'right',變更後預算:'right',增減:'right'},options:{...text},email:{類型:'left','姓名／稱呼':'left',Email:'left',所屬單位:'left',寄送時間:'left',收件人:'left',結果:'left'}};
+ return {...center,...(presets[page]||{})}
+}
 function table(headers,rows,opts={}){const key=opts.key||`${S.page}:${headers.join('|')}`;const pageName=({home:'所有專案',overview:'專案總覽',budget:'專案經費',expenses:'核銷紀錄',transfers:'經費流用',estimate:'補充保費估算',application:'經費流用變更',email:'Email報表',options:'選項資料'})[S.page]||'資料';const fieldNames=headers.filter(h=>h&&h!=='選取'&&h!=='操作').slice(0,3);const caption=opts.caption||pageName+'資料表'+(fieldNames.length?'，主要欄位為'+fieldNames.join('、'):'');return `<div class="table-component" data-table-key="${esc(key)}" data-align="${esc(JSON.stringify({...tableAlignmentPreset(S.page),...(opts.align||{})}))}" data-table-mode="${opts.mode||(opts.pageSize?"overview":"standard")}" data-page-size="${opts.pageSize||''}" data-no-page="${opts.noPage?'1':''}" data-scroll-table="${opts.scroll?'1':''}" data-no-align="${opts.noAlign?'1':'0'}" data-narrow-fit="${opts.narrowFit||0}"><div class="table-wrap"><table class="table" style="--col-count:${headers.length}"><caption class="visually-hidden">${esc(caption)}</caption><thead><tr>${headers.map((h,i)=>`<th scope="col" class="${h==='操作'||(!h&&i===headers.length-1)?'action-col':''} ${h==='選取'?'select-col':h==='🔒'?'lock-col':''} ${opts.narrowHide?.includes(h)?'col-narrow-hide':''}" ${h==='選取'?'data-column-label="選取"':''}>${h==='選取'&&opts.selectAll?`<input type="checkbox" aria-label="全選本頁" onchange="toggleVisibleChecks(this,'${opts.selectAll}')">`:h&&h!=='操作'&&h!=='選取'&&h!=='🔒'&&S.page!=='budget'&&opts.sort!==false?`<button type="button" class="sort-button" aria-label="依${esc(h)}排序">${h}<span class="sort-indicator">↕</span></button>`:h}</th>`).join('')}</tr></thead><tbody>${rows||''}</tbody></table></div><div class="table-pagination"></div></div>`}
 function tabCount(value){const count=Number(value)||0;return `<span class="tab-count" aria-label="${count} 筆" title="${count} 筆">${count>999?'999+':count}</span>`}
 function noProject(){return `${pageHead('開始管理專案','建立專案後，開始設定預算與經費紀錄。')}<div class="panel empty"><p>目前尚無專案</p><button class="primary" onclick="projectModal()">＋ 建立第一個專案</button></div>`}
@@ -49,7 +51,11 @@ function viewHome(){
  const all=S.data.projects||[],status=S.homeStatus||'active',todayDate=localToday(),cutoff=addCalendarMonths(todayDate,3),counts={active:0,future:0,done:0,all:all.length};
  all.forEach(p=>counts[planStatus(p,todayDate)]++);
  const plans=all.filter(p=>status==='all'||planStatus(p,todayDate)===status).sort((a,b)=>{const as=planStatus(a,todayDate),bs=planStatus(b,todayDate),rank={active:0,future:1,done:2};if(status==='all'&&rank[as]!==rank[bs])return rank[as]-rank[bs];return (a.end_date||'9999-12-31').localeCompare(b.end_date||'9999-12-31')||a.name.localeCompare(b.name,'zh-Hant')});
- const rows=plans.map(p=>{const e=S.data.expenses.filter(x=>x.project_id==p.id&&!x.voided),confirmed=e.filter(x=>x.status==='confirmed').reduce((sum,x)=>sum+Number(x.amount||0),0),forecast=e.reduce((sum,x)=>sum+Number(x.amount||0),0),denominator=Number(p.total_budget||0),realRate=spendRatio(confirmed,denominator),forecastRate=spendRatio(forecast,denominator),soon=planStatus(p,todayDate)!=='done'&&p.end_date&&p.end_date>=todayDate&&p.end_date<=cutoff;return `<tr><td>${soon?'<span class="deadline-badge" title="專案將於三個月內到期" aria-label="專案將於三個月內到期">⏱️</span> ':''}<b>${esc(p.name)}</b><div class="muted">${esc(p.code)}</div></td><td>${esc(showDate(p.start_date))}</td><td>${esc(showDate(p.end_date))}</td>${rateCell(realRate)}${rateCell(forecastRate)}<td class="action-col"><button class="smallbtn" type="button" onclick="browseProject(${p.id})">瀏覽</button></td></tr>`}).join('');
+ const rows=plans.map(p=>{
+  const e=S.data.expenses.filter(x=>x.project_id==p.id&&!x.voided),confirmed=e.filter(x=>x.status==='confirmed').reduce((sum,x)=>sum+Number(x.amount||0),0),forecast=e.reduce((sum,x)=>sum+Number(x.amount||0),0);
+  const denominator=Number(p.total_budget||0),realRate=spendRatio(confirmed,denominator),forecastRate=spendRatio(forecast,denominator),soon=planStatus(p,todayDate)!=='done'&&p.end_date&&p.end_date>=todayDate&&p.end_date<=cutoff;
+  return `<tr><td>${soon?'<span class="deadline-badge" title="專案將於三個月內到期" aria-label="專案將於三個月內到期">⏱️</span> ':''}<b>${esc(p.name)}</b><div class="muted">${esc(p.code)}</div></td><td>${esc(showDate(p.start_date))}</td><td>${esc(showDate(p.end_date))}</td>${rateCell(realRate)}${rateCell(forecastRate)}<td class="action-col"><button class="smallbtn" type="button" onclick="browseProject(${p.id})">瀏覽</button></td></tr>`
+ }).join('');
  return `${pageHead('所有專案','按「瀏覽」進入專案；⏱️ 表示三個月內到期。',`<button class="primary" onclick="projectModal()">＋ 新增專案</button>`)}<div class="panel"><div class="home-toolbar-row"><div class="toolbar status-tabs">${[['active','執行中'],['future','未執行'],['done','已完成'],['all','總覽']].map(([k,label])=>`<button class="status-tab ${status===k?'active':''}" onclick="S.homeStatus='${k}';render()">${label} ${tabCount(counts[k])}</button>`).join('')}</div><div class="toolbar home-export"><label>匯出狀態 <select id="homeExportStatus"><option value="active" ${status==='active'?'selected':''}>執行中</option><option value="future" ${status==='future'?'selected':''}>未執行</option><option value="done" ${status==='done'?'selected':''}>已完成</option><option value="all" ${status==='all'?'selected':''}>總覽</option></select></label><label>格式 <select id="homeExportFormat"><option value="xlsx">Excel</option><option value="md">Markdown</option><option value="pdf">PDF</option></select></label><button class="secondary" type="button" onclick="exportProjects()">匯出專案</button></div></div>${table(['專案名稱','執行起日','執行迄日','真實執行率（占專案總額）','預估執行率（占專案總額）','操作'],rows||'<tr><td colspan="6" class="empty">此狀態沒有專案</td></tr>',{key:'home:projects'})}</div>`
 }
 async function exportProjects(){const status=$('#homeExportStatus').value,format=$('#homeExportFormat').value,pdfWindow=format==='pdf'?window.open('about:blank','_blank'):null;if(format==='pdf'&&!pdfWindow){toast('瀏覽器封鎖了報表預覽，請允許此網站開啟視窗');return}try{const r=await fetch(`/api/export-projects?status=${encodeURIComponent(status)}&format=${encodeURIComponent(format)}`);if(!r.ok){const e=await r.json();throw Error(e.error||'匯出失敗')}const blob=await r.blob();if(format==='pdf'){pdfWindow.location.replace(URL.createObjectURL(blob));return}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`所有專案_${{active:'執行中',future:'未執行',done:'已完成',all:'總覽'}[status]}.${format==='md'?'md':'xlsx'}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}catch(e){pdfWindow?.close();toast(e.message)}}
@@ -66,14 +72,27 @@ function updateTableWorkspaceMode(){const listPages=['home','budget','expenses',
 function fitTableColumns(box,table,body,baseWidths){
   const wrap=box.querySelector('.table-wrap');
   const headers=[...table.tHead.rows[0].cells];
-  headers.forEach((th,i)=>{if(!/^(.*日期|.*金額|初始預算|流入|流出|流用後預算|已核銷|待核銷|帳面餘額|可用餘額|.*執行率.*)$/.test(columnLabel(th)))return;[...body.rows].forEach(row=>row.cells[i]?.classList.add('nowrap-col'))});
+  headers.forEach((th,i)=>{
+   if(!/^(.*日期|.*金額|初始預算|流入|流出|流用後預算|已核銷|待核銷|對帳餘額|可用餘額|.*執行率.*)$/.test(columnLabel(th)))return;
+   [...body.rows].forEach(row=>row.cells[i]?.classList.add('nowrap-col'))
+  });
   const visible=headers.map((th,i)=>getComputedStyle(th).display==='none'?-1:i).filter(i=>i>=0);
   const narrow=window.matchMedia('(max-width:850px)').matches;
   const narrowActionWidth=Number(box.dataset.narrowFit)||0;
   const narrowFit=narrow&&narrowActionWidth>0;
   const widths=baseWidths.slice();
   const textRange=document.createRange();
-  visible.forEach(i=>{const h=columnLabel(headers[i]);if(/日期/.test(h))widths[i]=Math.max(widths[i],112);else if(/^(.*金額|初始預算|流入|流出|流用後預算|已核銷|待核銷|帳面餘額|可用餘額)$/.test(h))widths[i]=Math.max(widths[i],136);[...body.rows].forEach(row=>{const cell=row.cells[i];if(!cell?.classList.contains('nowrap-col')||cell.hasAttribute('colspan'))return;textRange.selectNodeContents(cell);const contentWidth=Math.max(0,...[...textRange.getClientRects()].map(rect=>rect.width));widths[i]=Math.max(widths[i],Math.ceil(contentWidth+24))})});
+  visible.forEach(i=>{
+   const h=columnLabel(headers[i]);
+   if(/日期/.test(h))widths[i]=Math.max(widths[i],112);
+   else if(/^(.*金額|初始預算|流入|流出|流用後預算|已核銷|待核銷|對帳餘額|可用餘額)$/.test(h))widths[i]=Math.max(widths[i],136);
+   [...body.rows].forEach(row=>{
+   const cell=row.cells[i];
+   if(!cell?.classList.contains('nowrap-col')||cell.hasAttribute('colspan'))return;
+   textRange.selectNodeContents(cell);
+   const contentWidth=Math.max(0,...[...textRange.getClientRects()].map(rect=>rect.width));
+   widths[i]=Math.max(widths[i],Math.ceil(contentWidth+24))})
+  });
   const movable=visible.filter(i=>!headers[i].classList.contains('select-col')&&!headers[i].classList.contains('lock-col')&&!headers[i].classList.contains('action-col'));
   let flex=movable;
   if(narrowFit){
@@ -82,7 +101,7 @@ function fitTableColumns(box,table,body,baseWidths){
     const flexibleWidth=Math.max(0,wrap.clientWidth-fixed.reduce((sum,i)=>sum+widths[i],0))/Math.max(1,movable.length);
     movable.forEach(i=>{widths[i]=flexibleWidth});
   }else if(box.closest('#content')&&['expenses','transfers'].includes(S.page)){
-    flex=movable.filter(i=>!/^(.*日期|.*金額|初始預算|流入|流出|流用後預算|已核銷|待核銷|帳面餘額|可用餘額|.*執行率.*)$/.test(columnLabel(headers[i])));
+    flex=movable.filter(i=>!/^(.*日期|.*金額|初始預算|流入|流出|流用後預算|已核銷|待核銷|對帳餘額|可用餘額|.*執行率.*)$/.test(columnLabel(headers[i])));
     const fixedWidth=visible.filter(i=>!flex.includes(i)).reduce((sum,i)=>sum+widths[i],0);
     const textWidth=flex.reduce((sum,i)=>sum+widths[i],0);
     const available=Math.max(0,wrap.clientWidth-fixedWidth);
@@ -181,7 +200,7 @@ document.addEventListener('change',e=>{if(floatingHeaderSource&&e.target.closest
 new MutationObserver(()=>setupTables()).observe($('#content'),{childList:true,subtree:true});
 function optList(kind){return S.data.options?.[String(S.project)]?.[kind]||[]}
 function ownerJump(encoded){S.page='budget';S.budgetFilterPreset={ownerFilter:decodeURIComponent(encoded)};render()}
-// 第 203 項：從「需注意」跳到預算明細，篩選到該科目；狀態改「全部」，帳面未超支但可用餘額不夠的科目也看得到。
+// 從需注意跳到預算明細，包含只有對帳餘額為負的科目。
 function budgetItemJump(id){const x=budgets().find(item=>Number(item.id)===Number(id));if(!x)return;S.page='budget';S.budgetMode='detail';S.budgetStatus='all';S.budgetFilterPreset={ownerFilter:x.owner,sourceFilter:x.source,categoryFilter:x.category,subjectFilter:x.subject,budgetSearch:''};render()}
 function viewApplication(){let report=S.flowReport,from=report?.date_from||localToday(),to=report&&report.date_to!==report.date_from?report.date_to:'';let rows=report?.rows||[];return `${pageHead('經費流用變更','選日期並按「查詢」，整理流用前後的金額。',report?``:'')}<div class="panel report-filters"><form id="flowReportForm" class="toolbar">${field('起日','report_start',from,'','date')}${field('迄日','report_end',to,'','date')}<button type="button" class="primary" onclick="loadFlowChanges()">查詢</button></form><ul class="hint hint-list"><li>只填一個日期：查該日</li><li>填起訖日期：合併區間內所有有效流用</li><li>變更前：起始日前的預算</li><li>變更後：結束日流用完成後的預算</li></ul></div>${report?`<div class="panel"><div class="panel-title"><div><h2>${esc(showDate(report.date_from))}${report.date_to!==report.date_from?' 至 '+esc(showDate(report.date_to)):''} 經費流用變更</h2><p>只列出預算總額有變動的科目；按經費類別及經費屬性分類，合併各單位金額。</p></div><button type="button" class="secondary flow-export" data-action="export-flow-changes">匯出此次查詢（Excel）</button></div>${table(['經費類別','經費屬性','預算科目','變更前預算','變更後預算','增減'],rows.map(x=>`<tr><td>${esc(x.source)}</td><td>${esc(x.category)}</td><td>${esc(x.subject)}</td><td class="num">${money(x.before)}</td><td class="num">${money(x.after)}</td><td class="num ${x.change<0?'negative':'positive'}">${x.change>0?'+':''}${money(x.change)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">選取期間內沒有科目總額變更</td></tr>')}</div>`:''}`}
 
@@ -203,32 +222,24 @@ function updateExpenseSubjects(selected){let f=$('#expenseForm');if(!f)return;le
 function updateExpenseLimit(){
  const f=$('#expenseForm');if(!f)return;
  const id=Number(f.elements.id.value||0),owner=f.elements.owner.value,source=f.elements.source.value,subject=f.elements.subject.value,category=f.elements.category.value,amt=numericMoney(f.elements.amount);
- const batchId=Number(f.elements.batch_id?.value||0),batch=(S.data.batches||[]).find(x=>Number(x.id)===batchId),submitted=f.dataset.newBatchSubmittedDate||batch?.submitted_date||'',voucher=f.elements.voucher_date.value,pending=previewPendingState({submitted_date:submitted,voucher_date:voucher},true);
  const old=expenses().find(x=>x.id===id),all=expenses().filter(x=>!x.voided&&x.id!==id),allBudgets=budgets(),line=allBudgets.find(x=>x.source===source&&x.owner===owner&&x.subject===subject&&x.category===category);
- const lineReserved=Number(line?.reserved_out||0),lineCompany=Number(line?.budget||0)-all.filter(x=>x.budget_item_id===line?.id&&x.status==='confirmed').reduce((s,x)=>s+Number(x.amount||0),0),itemRoom=Math.max(0,lineCompany-lineReserved);
- const group=allBudgets.filter(x=>x.owner===owner&&x.source===source&&x.category===category),groupBudget=group.reduce((s,x)=>s+Number(x.budget||0),0);
- const reserved=group.reduce((s,x)=>s+Number(x.reserved_out||0),0),datesIncomplete=!submitted||!voucher;
  const snapshot=S.data.cap_rooms?.[String(S.project)]||{},comboKey=JSON.stringify([owner,source,category]),groupRoom=snapshot.combo?.[comboKey],ownerRoom=snapshot.owner?.[owner];
  const released=old&&!old.voided?Number(old.amount||0):0,oldCombo=old&&old.owner===owner&&old.source===source&&old.category===category,oldOwner=old&&old.owner===owner;
- const roomFor=(room,same)=>{if(!room)return 0;const base=Number(room.base||0)+(same?released:0),undated=Number(room.undated||0)-(same&&old?.dates_incomplete?released:0),inbound=Number(room.inbound||0);return base+(datesIncomplete?inbound:Math.min(inbound,undated))};
- // #191 記在「同單位規劃流入」的科目時，補到超支的部分原本就不需保留，可登錄額度隨之放寬。
- const holding=sameUnitHolding(owner,source,category),oldSubject=oldCombo&&released?old.subject:'',lineAdjust=oldSubject===subject?released:0;
- const oldLoss=oldSubject?(a=>sameUnitCovered(a,holding.balance(oldSubject))-sameUnitCovered(a,holding.balance(oldSubject)+released))(Number(holding.inbound[oldSubject]||0)):0;
- const lineBalance=holding.balance(subject)+lineAdjust,lineInbound=Number(holding.inbound[subject]||0),lineUncovered=lineInbound-sameUnitCovered(lineInbound,lineBalance);
- const coverLimit=r=>{r-=oldLoss;return r>=Math.max(0,lineBalance)?r+lineUncovered:r};
- const groupRoomNow=roomFor(groupRoom,oldCombo),groupLimit=coverLimit(groupRoomNow),ownerLimit=roomFor(ownerRoom,oldOwner),available=Math.max(0,groupRoomNow-oldLoss);
- const baseGroup=coverLimit(Number(groupRoom?.base||0)+(oldCombo?released:0)),baseOwner=Number(ownerRoom?.base||0)+(oldOwner?released:0);
- const sourceBudget=allBudgets.filter(x=>x.source===source).reduce((s,x)=>s+Number(x.initial||0),0),sourceSpent=all.filter(x=>x.source===source).reduce((s,x)=>s+Number(x.amount||0),0),projectBudget=Math.min(Number(proj()?.total_budget||0),allBudgets.reduce((s,x)=>s+Number(x.initial||0),0)),projectSpent=all.reduce((s,x)=>s+Number(x.amount||0),0);
- const caps=[groupLimit,ownerLimit,sourceBudget-sourceSpent,projectBudget-projectSpent];if(lineReserved&&!pending)caps.push(itemRoom);
- const limit=Math.max(0,Math.min(...caps)),baseLimit=Math.max(0,Math.min(baseGroup,baseOwner,sourceBudget-sourceSpent,projectBudget-projectSpent,lineReserved&&!pending?itemRoom:Infinity)),supported=datesIncomplete&&limit>baseLimit,el=$('#expenseLimit');if(!el)return;
+ const groupLimit=Number(groupRoom||0)+(oldCombo?released:0);
+ const ownerLimit=Number(ownerRoom||0)+(oldOwner?released:0);
+ const sourceBudget=allBudgets.filter(x=>x.source===source).reduce((s,x)=>s+Number(x.budget||0),0),sourceSpent=all.filter(x=>x.source===source).reduce((s,x)=>s+Number(x.amount||0),0);
+ const projectBudget=Math.min(Number(proj()?.total_budget||0),allBudgets.reduce((s,x)=>s+Number(x.budget||0),0)),projectSpent=all.reduce((s,x)=>s+Number(x.amount||0),0);
+ const limit=Math.max(0,Math.min(groupLimit,ownerLimit,sourceBudget-sourceSpent,projectBudget-projectSpent));
+ const el=$('#expenseLimit');
+ if(!el)return;
  if(!(owner&&source&&category&&subject)){el.innerHTML='';return}
- const sameLine=old&&!old.voided&&Number(old.budget_item_id)===Number(line?.id),subjectAvailable=Number(line?.available_balance||0)+(sameLine?Number(old.amount||0):0),companyBalance=Number(line?.company_balance||0)+(sameLine&&old.status==='confirmed'?Number(old.amount||0):0);
- let first=`「${esc(subject)}」規劃流出 ${money(lineReserved)}｜可用 ${money(subjectAvailable)}`;
+ const sameLine=old&&!old.voided&&Number(old.budget_item_id)===Number(line?.id),subjectAvailable=Number(line?.available_balance||0)+(sameLine?Number(old.amount||0):0);
+ let first=`「${esc(subject)}」可用 ${money(subjectAvailable)}`;
  if(f.elements.amount.value.trim()!==''&&amt>subjectAvailable){
   const excess=money(amt-subjectAvailable);
-  first+=pending?`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，之後以流用補足。</span>`:companyBalance-amt<0?`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，扣掉已核銷後也不夠，通常要先補流用才能入帳。</span>`:`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，之後以流用補足。</span>`;
+  first+=`。<span class="negative">「${esc(subject)}」存檔後會超出 ${excess} 元，之後以流用補足。</span>`;
  }
- let text=`${first}<br>同單位同屬性「${esc(owner)}／${esc(source)}／${esc(category)}」：規劃流出 ${money(reserved)}｜可用 ${money(available)}<br><b class="expense-limit-cap">${supported?`最多可登錄 ${money(limit)} 元（含等待中的流用，日期請先空著）`:`本筆最多可登錄 ${money(limit)} 元（${limit>available&&groupLimit>available?'含規劃流入此科目的金額':lineReserved&&!pending&&itemRoom<=available?'科目規劃流出':'受同單位同屬性、單位或專案總額限制'}）`}</b>`;
+ let text=`${first}<br>同單位同屬性「${esc(owner)}／${esc(source)}／${esc(category)}」：可用 ${money(groupLimit)}<br><b class="expense-limit-cap">本筆最多可登錄 ${money(limit)} 元（受同單位同屬性、單位或專案總額限制）</b>`;
  if(amt>limit)text+='<br><span class="negative">本筆金額超過可登錄額度。</span>';
  el.innerHTML=text;
 }
@@ -237,28 +248,15 @@ function payeeRow(x){return `<div class="payee-row"><input name="payee_name" pat
 function addPayee(){const box=$('#payeeRows');box.insertAdjacentHTML('beforeend',payeeRow({name:'',amount:''}));updatePayeeSum();box.lastElementChild?.querySelector('input')?.focus()}
 function removeInputRow(row,fallback){const near=row.previousElementSibling||row.nextElementSibling,form=row.closest('form');row.remove();(near?.querySelector('input')||form?.querySelector(fallback))?.focus()}
 function updatePayeeSum(){let sum=$$('.payee-row [name=payee_amount]').reduce((s,x)=>s+numericMoney(x),0),want=numericMoney($('#expenseForm [name=amount]'));let n=$('#payeeSum');if(n)n.textContent=`已分配 ${money(sum)} 元${want?`／核銷金額 ${money(want)} 元`:''}`}
-// 僅供顯示，以後端為準；基礎額度、日期未填齊與合格規劃流入由 /api/data 提供。
-// #191 同單位規劃流用：流入科目已超支的部分只是補帳，同單位同屬性不重複保留；超出的部分（先撥後花）才保留。
-function sameUnitCovered(inbound,balance){return Math.min(inbound,Math.max(0,-balance))}
-function sameUnitHolding(owner,source,category,excludeId=null,adjust={}){
- const inbound={};let held=0;
- transfers().forEach(t=>{
-  if(t.status!=='planned'||t.from_budget_item_id==null||!(Number(t.amount)>0)||t.from_owner!==owner||t.source!==source||t.from_category!==category||t.to_owner!==owner)return;
-  if(excludeId!=null&&String(t.id)===String(excludeId))return;
-  const subject=String(t.to_subject||'').trim(),amount=Number(t.amount);
-  if(subject&&t.to_category===category&&transferBudget(source,owner,category,subject))inbound[subject]=(inbound[subject]||0)+amount;else held+=amount;
- });
- const balance=subject=>Number(transferBudget(source,owner,category,subject)?.balance||0)+Number(adjust[subject]||0);
- Object.entries(inbound).forEach(([subject,amount])=>{held+=amount-sameUnitCovered(amount,balance(subject))});
- return {held,inbound,balance};
-}
 // #193 流出選單只看科目自己的可用（編輯時把這筆原金額加回）；真正上限由後端 transfer_limit 試算。
 function transferOutAvailable(item,old=null){
  if(!item)return 0;
  const same=side=>old&&old.source===item.source&&old[`${side}_owner`]===item.owner&&old[`${side}_subject`]===item.subject&&old[`${side}_category`]===item.category;
  const amount=Number(old?.amount||0);let value=Number(item.available_balance??item.balance??0);
- if(old?.status==='planned'&&old.from_budget_item_id!=null&&same('from'))value+=amount;
- if(old?.status==='executed'){if(same('from'))value+=amount;if(same('to'))value-=amount}
+ if(old?.from_budget_item_id!=null){
+  if(same('from'))value+=amount;
+  if(same('to'))value-=amount;
+ }
  return value;
 }
 function transferOutOwners(source,old=null,includeUnavailable=false){const values=budgets().filter(x=>x.source===source&&(includeUnavailable||transferOutAvailable(x,old)>0)).map(x=>x.owner);if(old&&old.source===source)values.push(old.from_owner);return [...new Set(values)].filter(Boolean).sort()}
@@ -266,7 +264,6 @@ function transferOutAttributes(source,owner,old=null,includeUnavailable=false){c
 function transferOutSubjects(source,owner,category,old=null,includeUnavailable=false){const keep=old&&old.source===source&&old.from_owner===owner&&old.from_category===category?old.from_subject:'';const items=budgets().filter(x=>x.source===source&&x.owner===owner&&x.category===category&&x.subject&&(includeUnavailable||x.subject===keep||transferOutAvailable(x,old)>0));if(keep&&!items.some(x=>x.subject===keep))items.push({subject:keep,available_balance:0});return [...new Map(items.sort((a,b)=>transferOutAvailable(b,old)-transferOutAvailable(a,old)||a.subject.localeCompare(b.subject,'zh-Hant')).map(x=>[x.subject,x])).values()].map(x=>x.subject)}
 function transferTargetSubjects(source,category,old=null){const values=budgets().filter(x=>x.source===source&&x.category===category).map(x=>x.subject);if(old&&old.source===source&&old.to_category===category)values.push(old.to_subject);return [...new Set(values)].filter(Boolean).sort()}
 function transferBudget(source,owner,category,subject){return budgets().find(x=>x.source===source&&x.owner===owner&&x.category===category&&x.subject===subject)}
-function transferPlannedInbound(source,owner,category,subject){return Number(transferBudget(source,owner,category,subject)?.planned_inbound||0)}
 function openBudgetPanel(defaults={}){const query=new URLSearchParams({project:String(S.project||'')});for(const [key,value] of Object.entries(defaults))if(value)query.set(key,value);const url=`/budget-panel.html?${query}`,features='popup,width=1180,height=760,resizable=yes,scrollbars=yes',panel=window.budgetPanelWindow&&!window.budgetPanelWindow.closed?window.budgetPanelWindow:window.open('', 'projectBudgetDetail',features);if(!panel){toast('瀏覽器封鎖了預算明細視窗，請允許此網站開啟彈出式視窗。');return}window.budgetPanelWindow=panel;try{const current=new URL(panel.location.href,location.href),currentProject=Number(current.searchParams.get('project')||0);if(current.pathname.endsWith('/budget-panel.html')&&currentProject===Number(S.project)){panel.focus();return}panel.location.replace(url)}catch{try{panel.location.href=url}catch{}}panel.focus()}
 
 
@@ -558,7 +555,10 @@ function showExpenseActionConfirmation(action,ids){return new Promise(resolve=>{
 async function expenseDeleteLogModal(){try{const result=await api({op:'expense_delete_log',project_id:S.project}),rows=result.rows.map(x=>`<tr><td>${esc(localDateTime(x.deleted_at))}</td><td>${esc(x.batch_description||'—')}</td><td>${esc(showDate(x.submitted_date))}</td><td>${esc(showDate(x.voucher_date))}</td><td>${esc(x.source)}／${esc(x.owner)}／${esc(x.category)}／${esc(x.subject)}</td><td class="num">${money(x.amount)}</td><td>${esc(x.payees.map(p=>`${p.name} ${money(p.amount)}`).join('；'))}</td><td>${esc(x.note)}</td><td>${x.voided?'作廢':'有效'}</td></tr>`).join('');modal('核銷刪除紀錄',`<p>依刪除時間由新到舊排列；僅供查核，不計入統計與報表。</p>${table(['刪除時間','批次說明','登錄日期','憑證日期','經費類別／單位／屬性／科目','金額','付款對象分配','備註','刪除前狀態'],rows||'<tr><td colspan="9" class="empty">尚無刪除紀錄</td></tr>')}`,null,{hideSave:true,wide:true})}catch(e){toast(e.message)}}
 function dependencySection(title,headers,rows){if(!rows?.length)return'';return `<section class="dependency-section"><h3>${esc(title)}（${rows.length} 筆）</h3><div class="dependency-table-scroll"><table class="table dependency-table"><thead><tr>${headers.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`}
 function dependencyDetailsHtml(d){const budgets=d.budgets||[],expenses=d.expenses||[],transfers=d.transfers||[],rules=d.estimate_rules||[],recipients=d.recipients||[];let html='';
- html+=dependencySection('預算明細',['經費類別','單位','經費屬性','預算科目','流用後預算','已核銷','待核銷','帳面餘額','可用餘額'],budgets.map(x=>{const split=budgetExpenseSplit(x,expenses);return[esc(x.source),esc(x.owner),esc(x.category),esc(x.subject),money(x.budget),money(split.confirmed),money(split.pending),money(x.balance),money(x.available_balance??x.balance)]}));
+ html+=dependencySection('預算明細',['經費類別','單位','經費屬性','預算科目','流用後預算','已核銷','待核銷','可用餘額'],budgets.map(x=>{
+  const split=budgetExpenseSplit(x,expenses);
+  return[esc(x.source),esc(x.owner),esc(x.category),esc(x.subject),money(x.budget),money(split.confirmed),money(split.pending),money(x.available_balance??x.balance)]
+ }));
  html+=dependencySection('核銷紀錄',['登錄日期','憑證日期','單位','預算科目','金額','狀態','批次說明','備註'],expenses.map(x=>[esc(showDate(x.submitted_date)),esc(showDate(x.voucher_date)),esc(x.owner),esc(x.subject),money(x.amount),esc(x.status_label),esc(x.batch_description||'—'),esc(x.note||'—')]));
  html+=dependencySection('經費流用',['流用日期','經費類別','流出單位／科目','流入單位／科目','金額','狀態','備註'],transfers.map(x=>[esc(showDate(x.date)),esc(x.source||'—'),esc(`${x.from_owner||'—'}／${x.from_subject||'—'}`),esc(`${x.to_owner||'—'}／${x.to_subject||'—'}`),x.amount==null?'—':money(x.amount),esc(x.status_label),esc(x.note||'—')]));
  html+=dependencySection('保費估算科目',['預算科目'],rules.map(x=>[esc(x.subject)]));
@@ -575,20 +575,25 @@ async function openDependencyDelete(entity,ids,op,label){try{const impact=await 
  modal(blocked?'無法刪除':'刪除前確認',body,blocked?null:async()=>{await api(payload);closeModal(true);await load();toast(`已刪除${label}${counts?'及其相關資料':''}`)},{wide:true,hideSave:blocked,saveText:'確認刪除',closeText:blocked?'':'取消'});
  $('#dependencyViewButton')?.addEventListener('click',()=>openDependencyDetails(impact));
  }catch(e){toast(e.message)}}
-// 第 203 項：加「需注意」分頁（可用餘額不夠的科目），排在第二。
 const OVERVIEW_TABS=[['chart','每月執行率'],['attention','需注意'],['source','依經費類別'],['owner','依單位'],['pending','待核銷']];
 function overviewTab(){try{const v=localStorage.getItem('overviewTab');return OVERVIEW_TABS.some(([k])=>k===v)?v:'chart'}catch{return 'chart'}}
 function setOverviewTab(tab){try{localStorage.setItem('overviewTab',tab)}catch{}render()}
 function overviewTabKey(event,index){const keys=['ArrowLeft','ArrowRight','Home','End'];if(!keys.includes(event.key))return;event.preventDefault();const tabs=[...document.querySelectorAll('.overview-tab')];const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;setOverviewTab(tabs[next].dataset.tab);requestAnimationFrame(()=>document.querySelector(`.overview-tab[data-tab="${tabs[next].dataset.tab}"]`)?.focus())}
 function viewOverview(){
- const all=expenses().filter(x=>!x.voided),b=budgets(),project=proj(),tab=overviewTab(),total=Number(project.total_budget||0),allocated=b.reduce((sum,x)=>sum+Number(x.budget||0),0),confirmed=all.filter(x=>x.status==='confirmed').reduce((sum,x)=>sum+Number(x.amount||0),0),pendingTotal=all.filter(x=>x.status==='pending').reduce((sum,x)=>sum+Number(x.amount||0),0),forecast=confirmed+pendingTotal,realRate=spendRatio(confirmed,total),forecastRate=spendRatio(forecast,total),unplanned=total-forecast,over=b.filter(x=>Number(x.available_balance||0)<0);
+ const all=expenses().filter(x=>!x.voided),b=budgets(),project=proj(),tab=overviewTab(),total=Number(project.total_budget||0),allocated=b.reduce((sum,x)=>sum+Number(x.budget||0),0);
+ const confirmed=all.filter(x=>x.status==='confirmed').reduce((sum,x)=>sum+Number(x.amount||0),0),pendingTotal=all.filter(x=>x.status==='pending').reduce((sum,x)=>sum+Number(x.amount||0),0);
+ const forecast=confirmed+pendingTotal,realRate=spendRatio(confirmed,total),forecastRate=spendRatio(forecast,total),unplanned=total-forecast;
  const split=predicate=>{const rows=all.filter(predicate),confirmedAmount=rows.filter(x=>x.status==='confirmed').reduce((sum,x)=>sum+Number(x.amount||0),0),pendingAmount=rows.filter(x=>x.status==='pending').reduce((sum,x)=>sum+Number(x.amount||0),0);return {confirmed:confirmedAmount,pending:pendingAmount,forecast:confirmedAmount+pendingAmount}};
  const dated=all.map(x=>x.submitted_date||'').filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)).sort(),startMonth=(project.start_date||dated[0]||`${new Date().getFullYear()}-01-01`).slice(0,7),endMonth=(project.end_date||dated[dated.length-1]||`${new Date().getFullYear()}-12-31`).slice(0,7);
  const startParts=startMonth.split('-').map(Number),endParts=endMonth.split('-').map(Number),validPeriod=startParts[0]&&startParts[1]>=1&&startParts[1]<=12&&endParts[0]&&endParts[1]>=1&&endParts[1]<=12&&(startParts[0]<endParts[0]||(startParts[0]===endParts[0]&&startParts[1]<=endParts[1]));
  const first=validPeriod?startParts[0]*12+startParts[1]-1:new Date().getFullYear()*12,last=validPeriod?endParts[0]*12+endParts[1]-1:first+11,months=Array.from({length:Math.max(1,last-first+1)},(_,i)=>({year:Math.floor((first+i)/12),month:(first+i)%12+1,key:`${Math.floor((first+i)/12)}-${String((first+i)%12+1).padStart(2,'0')}`}));
  const monthlyReal=new Map(months.map(x=>[x.key,0])),monthlyPending=new Map(months.map(x=>[x.key,0])),currentMonth=localToday().slice(0,7),pendingMonth=currentMonth<months[0].key?months[0].key:currentMonth>months[months.length-1].key?months[months.length-1].key:currentMonth;for(const x of all){const key=(x.submitted_date||'').slice(0,7),amount=Number(x.amount||0);if(x.status==='confirmed'){if(monthlyReal.has(key))monthlyReal.set(key,monthlyReal.get(key)+amount)}else monthlyPending.set(pendingMonth,monthlyPending.get(pendingMonth)+amount)}
  const shown=currentMonth<months[0].key?0:Math.max(0,months.findIndex(x=>x.key>currentMonth)===-1?months.length:months.findIndex(x=>x.key>currentMonth));
- let realRun=0,pendingRun=0;const points=months.slice(0,shown).map((month,i)=>{realRun+=monthlyReal.get(month.key)||0;pendingRun+=monthlyPending.get(month.key)||0;const x=months.length===1?390:62+i*660/(months.length-1),point=value=>({x,y:220-(total>0?Math.min(100,value/total*100):0)*1.75,p:total>0?value/total*100:0,v:value});return {month,real:point(realRun),forecast:point(realRun+pendingRun)}});
+ let realRun=0,pendingRun=0;const points=months.slice(0,shown).map((month,i)=>{
+  realRun+=monthlyReal.get(month.key)||0;pendingRun+=monthlyPending.get(month.key)||0;
+  const x=months.length===1?390:62+i*660/(months.length-1),point=value=>({x,y:220-(total>0?Math.min(100,value/total*100):0)*1.75,p:total>0?value/total*100:0,v:value});
+  return {month,real:point(realRun),forecast:point(realRun+pendingRun)}
+ });
  const makePath=kind=>points.map((item,i)=>`${i?'L':'M'} ${item[kind].x} ${item[kind].y}`).join(''),grid=[0,25,50,75,100].map(value=>`<line x1="54" y1="${220-value*1.75}" x2="744" y2="${220-value*1.75}" class="chart-grid"/><text x="46" y="${224-value*1.75}" text-anchor="end" class="chart-label">${value}%</text>`).join('');
  const xOf=i=>months.length===1?390:62+i*660/(months.length-1),pct=p=>months.length>12?`${Math.round(p)}%`:fmtRatio(p/100),valueClass=months.length>12?'chart-point-value small':'chart-point-value';
  const monthLabels=months.map((month,i)=>{const showLabel=months.length<=12||i===0||i===months.length-1||month.month===1,label=months.length<=12?`${month.month}月`:`${String(month.year).slice(-2)}/${String(month.month).padStart(2,'0')}`;return showLabel?`<text x="${xOf(i)}" y="247" text-anchor="middle" class="chart-label ${i>=shown?'chart-future':''}">${label}</text>`:''}).join('');
@@ -596,32 +601,65 @@ function viewOverview(){
  const dots=points.map(({month,real,forecast})=>{const tip=(kind,pt)=>`<title>${month.year}年${month.month}月${kind}執行率 ${fmtRatio(pt.p/100)}（${money(pt.v)} 元）</title>`,apart=Math.abs(forecast.v-real.v)>0.005;return `<circle cx="${real.x}" cy="${real.y}" r="4" class="chart-dot">${tip('真實',real)}</circle>${apart?`<circle cx="${forecast.x}" cy="${forecast.y}" r="4" class="chart-dot forecast-dot">${tip('預估',forecast)}</circle><text x="${forecast.x}" y="${forecast.y-9}" text-anchor="middle" class="${valueClass} forecast">${pct(forecast.p)}</text><text x="${real.x}" y="${Math.min(real.y+17,236)}" text-anchor="middle" class="${valueClass}">${pct(real.p)}</text>`:`<text x="${real.x}" y="${real.y-9}" text-anchor="middle" class="${valueClass}">${pct(real.p)}</text>`}`}).join('');
  const futureBox=shown>0&&shown<months.length?(()=>{const left=(xOf(shown-1)+xOf(shown))/2;return `<rect x="${left}" y="39" width="${744-left}" height="181" class="chart-future-box"/><text x="${(left+744)/2}" y="135" text-anchor="middle" class="chart-label">尚未到的月份</text><line x1="${xOf(shown-1)}" y1="39" x2="${xOf(shown-1)}" y2="220" class="chart-today"/><text x="${xOf(shown-1)}" y="34" text-anchor="middle" class="chart-label">今天</text>`})():'';
  const bySource=new Map();for(const item of b){if(!bySource.has(item.source))bySource.set(item.source,[]);bySource.get(item.source).push(item)}
- const sourceRow=(source,category,items,isTotal)=>{const budget=items.reduce((sum,item)=>sum+Number(item.budget||0),0),reserved=items.reduce((sum,item)=>sum+heldOut(item),0),spend=split(x=>x.source===source&&(isTotal||(x.category||'未分類')===category)),available=budget-spend.forecast-reserved,realRate=spendRatio(spend.confirmed,budget),forecastRate=spendRatio(spend.forecast,budget);return `<tr class="${isTotal?'source-total':''}"><td>${isTotal?`<b>${esc(source)}</b>`:''}</td><td>${isTotal?'<b>類別小計</b>':`　${esc(category)}`}</td><td class="num">${money(budget)}</td><td class="num">${money(spend.confirmed)}</td><td class="num">${money(spend.pending)}</td><td class="num ${available<0?'negative':''}">${money(available)}</td>${rateCell(realRate)}${rateCell(forecastRate)}</tr>`};
+ const sourceRow=(source,category,items,isTotal)=>{
+  const budget=items.reduce((sum,item)=>sum+Number(item.budget||0),0);
+  const spend=split(x=>x.source===source&&(isTotal||(x.category||'未分類')===category)),available=budget-spend.forecast;
+  const realRate=spendRatio(spend.confirmed,budget),forecastRate=spendRatio(spend.forecast,budget);
+  return `<tr class="${isTotal?'source-total':''}"><td>${isTotal?`<b>${esc(source)}</b>`:''}</td><td>${isTotal?'<b>類別小計</b>':`　${esc(category)}`}</td><td class="num">${money(budget)}</td><td class="num">${money(spend.confirmed)}</td><td class="num">${money(spend.pending)}</td><td class="num ${available<0?'negative':''}">${money(available)}</td>${rateCell(realRate)}${rateCell(forecastRate)}</tr>`
+ };
  const sourceRows=[...bySource].map(([source,items])=>{const categories=new Map();for(const item of items){const category=item.category||'未分類';if(!categories.has(category))categories.set(category,[]);categories.get(category).push(item)}return sourceRow(source,'',items,true)+[...categories].map(([category,group])=>sourceRow(source,category,group,false)).join('')}).join('');
- const sourceReserved=b.reduce((sum,item)=>sum+heldOut(item),0),sourceAvailable=allocated-forecast-sourceReserved,sourceRealRate=spendRatio(confirmed,allocated),sourceForecastRate=spendRatio(forecast,allocated);
+ const sourceAvailable=allocated-forecast,sourceRealRate=spendRatio(confirmed,allocated),sourceForecastRate=spendRatio(forecast,allocated);
  const sourceTotalRow=`<tr class="overview-grand-total"><td><b>總合計</b></td><td>全經費類別</td><td class="num">${money(allocated)}</td><td class="num">${money(confirmed)}</td><td class="num">${money(pendingTotal)}</td><td class="num ${sourceAvailable<0?'negative':''}">${money(sourceAvailable)}</td>${rateCell(sourceRealRate)}${rateCell(sourceForecastRate)}</tr>`;
- const owners=[...new Set(b.map(x=>x.owner))],ownerRows=owners.map(owner=>{const items=b.filter(x=>x.owner===owner),budget=items.reduce((sum,item)=>sum+Number(item.budget||0),0),reserved=items.reduce((sum,item)=>sum+heldOut(item),0),spend=split(x=>x.owner===owner),available=budget-spend.forecast-reserved,realRate=spendRatio(spend.confirmed,budget),forecastRate=spendRatio(spend.forecast,budget);return `<tr><td>${esc(owner)}</td><td class="num">${money(budget)}</td><td class="num">${money(spend.confirmed)}</td><td class="num">${money(spend.pending)}</td><td class="num ${available<0?'negative':''}">${money(available)}</td>${rateCell(realRate)}${rateCell(forecastRate)}<td class="action-col"><button class="smallbtn" onclick="ownerJump('${encodeURIComponent(owner)}')">查看</button></td></tr>`}).join('');
+ const owners=[...new Set(b.map(x=>x.owner))],ownerRows=owners.map(owner=>{
+  const items=b.filter(x=>x.owner===owner),budget=items.reduce((sum,item)=>sum+Number(item.budget||0),0);
+  const spend=split(x=>x.owner===owner),available=budget-spend.forecast;
+  const realRate=spendRatio(spend.confirmed,budget),forecastRate=spendRatio(spend.forecast,budget);
+  return `<tr><td>${esc(owner)}</td><td class="num">${money(budget)}</td><td class="num">${money(spend.confirmed)}</td><td class="num">${money(spend.pending)}</td><td class="num ${available<0?'negative':''}">${money(available)}</td>${rateCell(realRate)}${rateCell(forecastRate)}<td class="action-col"><button class="smallbtn" onclick="ownerJump('${encodeURIComponent(owner)}')">查看</button></td></tr>`
+ }).join('');
  const batchById=new Map((S.data.batches||[]).map(x=>[x.id,x])),pendingItems=all.filter(x=>x.status==='pending').sort((p,q)=>String(p.submitted_date||'').localeCompare(String(q.submitted_date||''))),pendingSum=pendingItems.reduce((n,x)=>n+Number(x.amount||0),0),dateCell=v=>`<td class="center">${v?esc(showDate(v)):'<span class="muted">未填</span>'}</td>`,pendingRows=pendingItems.map(x=>`<tr><td>${esc(x.owner)}</td><td>${esc(batchById.get(x.batch_id)?.description||'—')}</td><td class="num">${money(x.amount)}</td>${dateCell(x.submitted_date)}${dateCell(x.voucher_date)}<td class="action-col"><button class="smallbtn" onclick="expenseModal(${x.id},${x.batch_id||''})">編輯</button></td></tr>`).join('')+(pendingItems.length?`<tr class="overview-grand-total"><td><b>合計</b></td><td></td><td class="num"><b>${money(pendingSum)}</b></td><td></td><td></td><td></td></tr>`:'');
- const overSorted=[...over].sort((p,q)=>[p.owner,p.source,p.category,p.subject].join('|').localeCompare([q.owner,q.source,q.category,q.subject].join('|'),'zh-Hant')),attentionRows=overSorted.map(x=>`<tr><td>${esc(x.owner)}</td><td>${esc(x.source)}</td><td>${esc(x.category)}</td><td>${esc(x.subject)}</td><td class="num ${Number(x.balance)<0?'negative':''}">${money(x.balance)}</td><td class="num negative">${money(x.available_balance)}</td><td class="action-col"><button class="smallbtn" onclick="budgetItemJump(${Number(x.id)})">查看</button></td></tr>`).join('');
- const sourceHeaders=['經費類別','經費屬性','流用後預算','已核銷','待核銷','可用餘額','真實執行率','預估執行率'],ownerHeaders=['單位','流用後預算','已核銷','待核銷','可用餘額','真實執行率','預估執行率','操作'],align={'經費類別':'left','經費屬性':'left','單位':'left','流用後預算':'right','已核銷':'right','待核銷':'right','可用餘額':'right','真實執行率':'center','預估執行率':'center','操作':'center','預算科目':'left','帳面餘額':'right','批次說明':'left','金額':'right','登錄日期':'center','憑證日期':'center'};
+ const attention=b.filter(x=>x.available_balance<0||x.company_balance<0)
+  .sort((p,q)=>[p.owner,p.source,p.category,p.subject].join('|').localeCompare([q.owner,q.source,q.category,q.subject].join('|'),'zh-Hant'));
+ const missing=transfers().filter(t=>t.status==='planned'&&t.from_budget_item_id&&t.amount>0&&
+  !(t.to_owner&&t.to_category&&t.to_subject&&transferBudget(t.source,t.to_owner,t.to_category,t.to_subject)));
+ const attentionCount=attention.length+missing.length;
+ const attentionRow=(x,message,button)=>`<tr><td>${esc(x.owner)}</td><td>${esc(x.source)}</td><td>${esc(x.category)}</td><td>${esc(x.subject)}</td>
+  ${availableCell(x.available_balance)}${availableCell(x.company_balance)}<td>${message}</td><td class="action-col">${button}</td></tr>`;
+ const attentionRows=attention.map(x=>{
+  const messages=[];
+  if(x.available_balance<0)messages.push(`還要流入 ${money(-x.available_balance)}`);
+  if(x.company_balance<0)messages.push('對帳餘額是負數：補錢的流用是否忘了改成「已流用」？');
+  return attentionRow(x,messages.join('<br>'),`<button class="smallbtn" onclick="budgetItemJump(${Number(x.id)})">查看</button>`);
+ }).join('')+missing.map(t=>{
+  const x=b.find(item=>item.id===t.from_budget_item_id);
+  if(!x)return '';
+  return attentionRow(x,`規劃流用還沒填流入科目（${money(t.amount)} 元）`,`<button class="smallbtn" onclick="transferModal(${Number(t.id)})">查看流用</button>`);
+ }).join('');
+ const sourceHeaders=['經費類別','經費屬性','流用後預算','已核銷','待核銷','可用餘額','真實執行率','預估執行率'],ownerHeaders=['單位','流用後預算','已核銷','待核銷','可用餘額','真實執行率','預估執行率','操作'],align={'需要處理':'left','經費類別':'left','經費屬性':'left','單位':'left','流用後預算':'right','已核銷':'right','待核銷':'right','可用餘額':'right','真實執行率':'center','預估執行率':'center','操作':'center','預算科目':'left','對帳餘額':'right','批次說明':'left','金額':'right','登錄日期':'center','憑證日期':'center'};
  const emptyBudget=cols=>`<tr><td colspan="${cols}" class="empty">${emptyNextStep('還沒有預算明細，總覽暫時沒有數字。',[{label:'前往專案經費',action:'goToBudget()'}])}</td></tr>`;
  const period=`${months[0].year}/${String(months[0].month).padStart(2,'0')}–${months[months.length-1].year}/${String(months[months.length-1].month).padStart(2,'0')}`;
  const panels={
   source:()=>`<div class="panel-title"><div><h2>依經費類別與經費屬性</h2></div></div>${table(sourceHeaders,sourceRows?sourceRows+sourceTotalRow:emptyBudget(sourceHeaders.length),{key:'overview:source:all',noPage:true,sort:false,align})}`,
   owner:()=>`<div class="panel-title"><div><h2>依單位</h2></div></div>${table(ownerHeaders,ownerRows||emptyBudget(ownerHeaders.length),{key:'overview:owner:all',noPage:true,align})}`,
   chart:()=>`<div class="panel-title"><div><h2>每月執行率</h2></div><span>${period}</span></div><div class="overview-chart-legend"><span><i class="legend-real"></i>真實執行率</span><span><i class="legend-forecast"></i>預估執行率</span></div><div class="chart-wrap overview-chart"><svg viewBox="0 0 780 265" role="img" aria-label="專案期間每月真實與預估執行率折線圖">${grid}${futureBox}${points.length?`<path d="${makePath('forecast')}" class="chart-line chart-forecast"/><path d="${makePath('real')}" class="chart-line"/>`:''}${dots}${monthLabels}</svg></div>`,
-  attention:()=>`<div class="panel-title"><div><h2>可用餘額不夠的科目</h2></div></div>${table(['單位','經費類別','經費屬性','預算科目','帳面餘額','可用餘額','操作'],attentionRows||'<tr><td colspan="7" class="empty">目前沒有需要注意的項目</td></tr>',{key:'overview:attention',noPage:true,align})}`,
+  attention:()=>`<div class="panel-title"><div><h2>需要注意的科目</h2></div></div>${table(['單位','經費類別','經費屬性','預算科目','可用餘額','對帳餘額','需要處理','操作'],attentionRows||'<tr><td colspan="8" class="empty">目前沒有需要注意的項目</td></tr>',{key:'overview:attention',noPage:true,align})}`,
   pending:()=>`<div class="panel-title"><div><h2>待核銷</h2></div></div>${table(['單位','批次說明','金額','登錄日期','憑證日期','操作'],pendingRows||'<tr><td colspan="6" class="empty">目前沒有待核銷紀錄</td></tr>',{key:'overview:pending',noPage:true,sort:false,align})}`
  };
- return `${pageHead('專案總覽',`${esc(project.name)} · 執行與預估狀況`)}<div class="cards"><div class="card"><div class="label">專案經費總額</div><div class="value">${money(total)}</div></div><div class="card"><div class="label">真實執行</div><div class="value">${money(confirmed)}</div><div class="sub">真實執行率（占專案總額）${fmtRatio(realRate)}</div></div><div class="card green"><div class="label">預估執行</div><div class="value">${money(forecast)}</div><div class="sub">預估執行率（占專案總額）${fmtRatio(forecastRate)} · 含待核銷 ${money(pendingTotal)} 元</div></div><div class="card ${unplanned<0?'warn':''}"><div class="label">專案總額剩餘</div><div class="value">${money(unplanned)}</div><div class="sub">專案經費總額扣掉已核銷和待核銷 · 可用餘額不夠的科目 ${over.length} 筆</div></div></div>
- <div class="workspace-tabs overview-tabs" role="tablist" aria-label="專案總覽內容">${OVERVIEW_TABS.map(([value,label],index)=>`<button type="button" role="tab" class="workspace-tab overview-tab ${tab===value?'active':''}" data-tab="${value}" aria-selected="${tab===value}" aria-controls="overviewPanel" tabindex="${tab===value?0:-1}" onclick="setOverviewTab('${value}')" onkeydown="overviewTabKey(event,${index})">${label}${value==='pending'?`（${pendingItems.length}）`:value==='attention'?`（${over.length}）`:''}</button>`).join('')}</div>
+ return `${pageHead('專案總覽',`${esc(project.name)} · 執行與預估狀況`)}<div class="cards"><div class="card"><div class="label">專案經費總額</div><div class="value">${money(total)}</div></div>
+ <div class="card"><div class="label">真實執行</div><div class="value">${money(confirmed)}</div><div class="sub">真實執行率（占專案總額）${fmtRatio(realRate)}</div></div>
+ <div class="card green"><div class="label">預估執行</div><div class="value">${money(forecast)}</div><div class="sub">預估執行率（占專案總額）${fmtRatio(forecastRate)} · 含待核銷 ${money(pendingTotal)} 元</div></div>
+ <div class="card ${unplanned<0?'warn':''}"><div class="label">專案總額剩餘</div><div class="value">${money(unplanned)}</div><div class="sub">專案經費總額扣掉已核銷和待核銷 · 需要注意的科目 ${attentionCount} 筆</div></div></div>
+ <div class="workspace-tabs overview-tabs" role="tablist" aria-label="專案總覽內容">${OVERVIEW_TABS.map(([value,label],index)=>`<button type="button" role="tab" class="workspace-tab overview-tab ${tab===value?'active':''}" data-tab="${value}" aria-selected="${tab===value}" aria-controls="overviewPanel" tabindex="${tab===value?0:-1}" onclick="setOverviewTab('${value}')" onkeydown="overviewTabKey(event,${index})">${label}${value==='pending'?`（${pendingItems.length}）`:value==='attention'?`（${attentionCount}）`:''}</button>`).join('')}</div>
  <div class="panel overview-panel" id="overviewPanel" role="tabpanel">${panels[tab]()}</div>`
 }
 function setBudgetMode(mode){S.budgetMode=mode;render()}
 function budgetTabKey(event,index){const keys=['ArrowLeft','ArrowRight','Home','End'];if(!keys.includes(event.key))return;event.preventDefault();const tabs=[...document.querySelectorAll('.budget-mode-tab')],next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;setBudgetMode(tabs[next].dataset.mode);requestAnimationFrame(()=>document.querySelector(`.budget-mode-tab[data-mode="${tabs[next].dataset.mode}"]`)?.focus())}
-// #197 總表改為原頁展開各單位明細；帳面超支時執行率旁標狀態。
-// 帳面超支但可用餘額已由規劃流用補到 0 以上：可用餘額旁加 ⚠️，滑鼠停留或點擊顯示說明（第 198 項；超支未補足時可用餘額本身就是紅字負數）。
-function availableCell(book,available){const warn=available>book,text=book<0&&available>=0?`帳面超支 ${money(-book)} 元，由規劃中的流用補足；流用執行後就不再超支，取消流用會變回超支。`:`可用餘額比帳面餘額多 ${money(available-book)} 元，來自規劃中的流入；流用執行後才會入帳，取消流用就沒有這筆錢。`;return `<td class="num ${available<0?'negative':''}">${money(available)}${warn?`<span class="term-trigger help-mark" role="button" tabindex="0" data-help="${esc(text)}" aria-label="${esc(text)}" aria-expanded="false">⚠️</span>`:''}</td>`}
+function availableCell(value){
+ return `<td class="num ${value<0?'negative':''}">${money(value)}</td>`
+}
+function flowCell(value,planned,sign=''){
+ const note=planned?`<br><small class="muted">含規劃 ${money(planned)}</small>`:'';
+ return `<td class="num">${sign}${money(value)}${note}</td>`
+}
 function toggleBudgetSummary(index){const key=(S.budgetSummaryKeys||[])[index];if(key==null)return;const set=S.budgetExpanded||(S.budgetExpanded=new Set());set.has(key)?set.delete(key):set.add(key);render()}
 // #195 篩選選單：預設選項只寫欄位名稱；上層改變後，不在新清單內的下層值回到預設。
 function filterSelect(id,label,values,value,onchange='render()'){return `<select id="${id}" aria-label="篩選${label}" onchange="${onchange}"><option value="">${label}</option>${values.map(v=>`<option ${value===v?'selected':''}>${esc(v)}</option>`).join('')}</select>`}
@@ -631,21 +669,51 @@ function goToBudget(){S.page='budget';saveRoute();render()}
 function goToBudgetImport(){S.importKind='budget';S.page='import';saveRoute();render()}
 function budgetSummaryMarkup(all,{owner='',src='',cat='',sub='',q=''}={}){
  const queryTerms=q.split(/\s+/).filter(Boolean),groups=new Map(),matches=(x)=>x.project_id==S.project&&(!owner||x.owner===owner)&&(!src||x.source===src)&&(!cat||x.category===cat)&&(!sub||x.subject===sub)&&queryTerms.every(term=>`${x.subject||''} ${x.category||''} ${x.source||''}`.toLocaleLowerCase().includes(term));
- for(const item of all.filter(matches)){const key=[item.source,item.category||'未分類',item.subject].join('\u0000'),g=groups.get(key)||{source:item.source,category:item.category||'未分類',subject:item.subject,items:[],initial:0,incoming:0,outgoing:0,budget:0,confirmed:0,pending:0,reserved:0};g.items.push(item);for(const field of ['initial','incoming','outgoing','budget'])g[field]+=Number(item[field]||0);g.reserved+=heldOut(item);const split=budgetExpenseSplit(item);g.confirmed+=split.confirmed;g.pending+=split.pending;groups.set(key,g)}
+ const fields=['initial','incoming','outgoing','planned_inbound','reserved_out','budget','company_balance','confirmed','pending'];
+ const emptyAmounts=()=>Object.fromEntries(fields.map(field=>[field,0]));
+ const addAmounts=(sum,row)=>{
+  for(const field of fields)sum[field]+=Number(row[field]||0);
+  return sum
+ };
+ const itemAmounts=item=>({...item,...budgetExpenseSplit(item)});
+ for(const item of all.filter(matches)){
+  const key=JSON.stringify([item.source,item.category||'未分類',item.subject]);
+  const g=groups.get(key)||{source:item.source,category:item.category||'未分類',subject:item.subject,items:[],...emptyAmounts()};
+  g.items.push(item);
+  addAmounts(g,itemAmounts(item));
+  groups.set(key,g);
+ }
  const data=[...groups.values()].sort((a,b)=>a.source.localeCompare(b.source,'zh-Hant')||a.category.localeCompare(b.category,'zh-Hant')||a.subject.localeCompare(b.subject,'zh-Hant'));
- const values=g=>owner?[g.budget,g.incoming,g.outgoing,g.confirmed,g.pending,g.budget-g.confirmed-g.pending,g.budget-g.confirmed-g.pending-g.reserved,spendRatio(g.confirmed+g.pending,g.budget)]:[g.initial,g.incoming,g.outgoing,g.budget,g.confirmed,g.pending,g.budget-g.confirmed-g.pending,g.budget-g.confirmed-g.pending-g.reserved,spendRatio(g.confirmed+g.pending,g.budget)];
-  const fullHeaders=owner?['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','待核銷','帳面餘額','可用餘額','預估執行率']:['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','帳面餘額','可用餘額','預估執行率'];
-  const displayIndices=fullHeaders.map((h,i)=>fullBudgetColumns()||!['初始預算','流入','流出'].includes(h)?i:-1).filter(i=>i>=0),headers=displayIndices.map(i=>fullHeaders[i]);
-  const numberCells=values=>{const book=values[values.length-3];return displayIndices.filter(i=>i>=3).map(i=>{const v=values[i-3];return i===fullHeaders.length-1?`${rateCell(v)}`:i===fullHeaders.length-2?availableCell(book,v):`<td class="num ${v<0?'negative':''}">${money(v)}</td>`}).join('')};
+  const fullHeaders=owner?['經費類別','經費屬性','預算科目','流用後預算','流入','流出','已核銷','待核銷','可用餘額','對帳餘額','預估執行率']:['經費類別','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','可用餘額','對帳餘額','預估執行率'];
+  const displayIndices=fullHeaders.map((h,i)=>fullBudgetColumns()||!['初始預算','流入','流出','對帳餘額'].includes(h)?i:-1).filter(i=>i>=0),headers=displayIndices.map(i=>fullHeaders[i]);
+ const numberCells=g=>{
+  const spent=g.confirmed+g.pending;
+  const amounts={'初始預算':g.initial,'流用後預算':g.budget,'已核銷':g.confirmed,'待核銷':g.pending,'可用餘額':g.budget-spent,'對帳餘額':g.company_balance};
+  return headers.slice(3).map(label=>{
+   if(label==='流入')return flowCell(g.incoming,g.planned_inbound);
+   if(label==='流出')return flowCell(g.outgoing,g.reserved_out);
+   if(label==='預估執行率')return rateCell(spendRatio(spent,g.budget));
+   return availableCell(amounts[label]);
+  }).join('');
+ };
   const keys=[],expanded=S.budgetExpanded||new Set();S.budgetSummaryKeys=keys;
-  const itemValues=item=>{const split=budgetExpenseSplit(item);return values({initial:Number(item.initial||0),incoming:Number(item.incoming||0),outgoing:Number(item.outgoing||0),budget:Number(item.budget||0),confirmed:split.confirmed,pending:split.pending,reserved:heldOut(item)})};
-  const childRow=item=>`<tr class="budget-summary-child" data-edit-id="${item.id}"><td></td><td></td><td><button type="button" class="budget-child-owner" data-action="edit-budget" data-id="${item.id}" aria-label="編輯 ${esc(item.owner)}／${esc(item.subject)} 預算">${esc(item.owner)}</button></td>${numberCells(itemValues(item))}</tr>`;
-  const dataRow=g=>{const rowValues=values(g),index=keys.push([S.project,g.source,g.category,g.subject].join('\u0000'))-1,open=expanded.has(keys[index]);return `<tr class="budget-summary-row ${rowValues.some(v=>typeof v==='number'&&v<0)?'negative':''} ${open?'expanded':''}" data-expand="${index}"><td>${esc(g.source)}</td><td>${esc(g.category)}</td><td><button type="button" class="budget-expand" aria-expanded="${open}" aria-label="${open?'收合':'展開'} ${esc(g.subject)} 各單位明細">${open?'▾':'▸'}</button>${esc(g.subject)}</td>${numberCells(rowValues)}</tr>${open?[...g.items].sort((a,b)=>String(a.owner).localeCompare(String(b.owner),'zh-Hant')).map(childRow).join(''):''}`};
+  const childRow=item=>`<tr class="budget-summary-child" data-edit-id="${item.id}"><td></td><td></td><td><button type="button" class="budget-child-owner" data-action="edit-budget" data-id="${item.id}" aria-label="編輯 ${esc(item.owner)}／${esc(item.subject)} 預算">${esc(item.owner)}</button></td>${numberCells(itemAmounts(item))}</tr>`;
+  const dataRow=g=>{
+   const index=keys.push([S.project,g.source,g.category,g.subject].join('\u0000'))-1,open=expanded.has(keys[index]);
+   return `<tr class="budget-summary-row ${g.budget<g.confirmed+g.pending?'negative':''} ${open?'expanded':''}" data-expand="${index}"><td>${esc(g.source)}</td><td>${esc(g.category)}</td><td><button type="button" class="budget-expand" aria-expanded="${open}" aria-label="${open?'收合':'展開'} ${esc(g.subject)} 各單位明細">${open?'▾':'▸'}</button>${esc(g.subject)}</td>${numberCells(g)}</tr>${open?[...g.items].sort((a,b)=>String(a.owner).localeCompare(String(b.owner),'zh-Hant')).map(childRow).join(''):''}`
+  };
   // #195 屬性小計、類別小計：上方各列加總，執行率用加總後的數字重算。#197 小計列不再可點。
-  const sumGroups=list=>list.reduce((sum,g)=>{for(const key of ['initial','incoming','outgoing','budget','confirmed','pending','reserved'])sum[key]+=g[key];return sum},{initial:0,incoming:0,outgoing:0,budget:0,confirmed:0,pending:0,reserved:0});
-  const subtotalRow=(kind,label,source,category,list)=>`<tr class="budget-summary-subtotal ${kind}"><td>${esc(source)}</td><td>${esc(category)}</td><td>${label}</td>${numberCells(values(sumGroups(list)))}</tr>`;
-  const rows=data.map((g,i)=>{const next=data[i+1],endCategory=!next||next.source!==g.source||next.category!==g.category,endSource=!next||next.source!==g.source;let html=dataRow(g);if(endCategory)html+=subtotalRow('category-subtotal','屬性小計',g.source,g.category,data.filter(x=>x.source===g.source&&x.category===g.category));if(endSource)html+=subtotalRow('source-subtotal','類別小計',g.source,'',data.filter(x=>x.source===g.source));return html}).join('');
- const total=data.reduce((sum,g)=>{for(const key of ['initial','incoming','outgoing','budget','confirmed','pending','reserved'])sum[key]+=g[key];return sum},{initial:0,incoming:0,outgoing:0,budget:0,confirmed:0,pending:0,reserved:0}),isFiltered=Boolean(src||cat||sub||q),totalLabel=isFiltered?'篩選合計':owner?'單位合計':'專案合計',denominator=total.budget,totalRow=owner?[total.budget,total.incoming,total.outgoing,total.confirmed,total.pending,total.budget-total.confirmed-total.pending,total.budget-total.confirmed-total.pending-total.reserved,spendRatio(total.confirmed+total.pending,denominator)]:[total.initial,total.incoming,total.outgoing,total.budget,total.confirmed,total.pending,total.budget-total.confirmed-total.pending,total.budget-total.confirmed-total.pending-total.reserved,spendRatio(total.confirmed+total.pending,denominator)];
+ const sumGroups=list=>list.reduce(addAmounts,emptyAmounts());
+  const subtotalRow=(kind,label,source,category,list)=>`<tr class="budget-summary-subtotal ${kind}"><td>${esc(source)}</td><td>${esc(category)}</td><td>${label}</td>${numberCells(sumGroups(list))}</tr>`;
+  const rows=data.map((g,i)=>{
+   const next=data[i+1],endCategory=!next||next.source!==g.source||next.category!==g.category,endSource=!next||next.source!==g.source;
+   let html=dataRow(g);
+   if(endCategory)html+=subtotalRow('category-subtotal','屬性小計',g.source,g.category,data.filter(x=>x.source===g.source&&x.category===g.category));
+   if(endSource)html+=subtotalRow('source-subtotal','類別小計',g.source,'',data.filter(x=>x.source===g.source));
+   return html
+  }).join('');
+ const totalRow=sumGroups(data);
+ const totalLabel=src||cat||sub||q?'篩選合計':owner?'單位合計':'專案合計';
   const emptyBudget=!all.length?`<tr><td colspan="${headers.length}" class="empty">${emptyNextStep('還沒有預算明細。可以匯入預算檔，或逐筆新增。',[{label:'匯入預算',action:'goToBudgetImport()'},{label:'＋ 新增預算',action:'budgetModal()'}])}</td></tr>`:'';
   const tools=all.length?`<div class="budget-summary-tools"><span class="hint">點科目列展開各單位，點單位列可編輯。</span></div>`:'';
   const html=`${tools}${table(headers,emptyBudget||rows+`<tr class="budget-summary-total"><td></td><td></td><td><b>${totalLabel}</b></td>${numberCells(totalRow)}</tr>`,{key:`budget:summary:${owner||'project'}:${fullBudgetColumns()?'full':'compact'}:${src||'all'}:${cat||'all'}:${sub||'all'}:${q||'all'}`,caption:owner?'單位經費總表':'專案經費總表',noPage:true,sort:false,align:{經費類別:'left',經費屬性:'left',預算科目:'left'}})}`;
@@ -658,10 +726,22 @@ function viewBudget(){
  const preset=S.budgetFilterPreset||{};S.budgetFilterPreset=null;const pick=id=>String(preset[id]??($('#'+id)?.value||''));
  const q=pick('budgetSearch').toLowerCase(),queryTerms=q.split(/\s+/).filter(Boolean),owner=pick('ownerFilter'),src=pick('sourceFilter'),status=S.budgetStatus||'normal',mode=S.budgetMode||(S.budgetMode='summary');
  const all=budgets(),categoryOptions=distinctSorted(all.filter(x=>!src||x.source===src).map(x=>x.category)),cat=categoryOptions.includes(pick('categoryFilter'))?pick('categoryFilter'):'',subjectOptions=distinctSorted(all.filter(x=>(!src||x.source===src)&&(!cat||x.category===cat)).map(x=>x.subject)),sub=subjectOptions.includes(pick('subjectFilter'))?pick('subjectFilter'):'';
- const list=all.filter(x=>(!owner||x.owner===owner)&&(!src||x.source===src)&&(!cat||x.category===cat)&&(!sub||x.subject===sub)&&queryTerms.every(term=>`${x.subject} ${x.owner} ${x.category} ${x.source}`.toLowerCase().includes(term))&&(status==='all'||(status==='over'?x.balance<0:x.balance>=0))),counts={normal:all.filter(x=>x.balance>=0).length,over:all.filter(x=>x.balance<0).length,all:all.length};
+ const list=all.filter(x=>(!owner||x.owner===owner)&&(!src||x.source===src)&&(!cat||x.category===cat)&&(!sub||x.subject===sub)&&queryTerms.every(term=>`${x.subject} ${x.owner} ${x.category} ${x.source}`.toLowerCase().includes(term))&&(status==='all'||(status==='over'?x.available_balance<0:x.available_balance>=0)));
+ const counts={normal:all.filter(x=>x.available_balance>=0).length,over:all.filter(x=>x.available_balance<0).length,all:all.length};
  const ordered=[...list].sort((a,b)=>[a.owner,a.source,a.category,a.subject].join('|').localeCompare([b.owner,b.source,b.category,b.subject].join('|'),'zh-Hant'));
-  const full=fullBudgetColumns(),detailHeaders=full?['選取','預算編號','經費類別','單位','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','帳面餘額','可用餘額','操作']:['選取','單位／類別／屬性','預算科目','流用後預算','已核銷','待核銷','帳面餘額','可用餘額','操作'];
-  const rows=ordered.map(x=>{const split=budgetExpenseSplit(x),selection=`<td><input class="budget-select" type="checkbox" value="${x.id}" onclick="event.stopPropagation();updateBulkCount('budget')"></td>`,group=full?`<td>${esc(x.budget_code||'')}</td><td>${esc(x.source)}</td><td>${esc(x.owner)}</td><td>${esc(x.category)}</td>`:`<td>${esc(x.owner)}／${esc(x.source)}／${esc(x.category)}</td>`,extra=full?`<td class="num">${money(x.initial)}</td><td class="num">+${money(x.incoming)}</td><td class="num">−${money(x.outgoing)}</td>`:'',balance=`<td class="num ${x.balance<0?'negative':''}">${money(x.balance)}</td>`;return `<tr class="${x.balance<0?'budget-over-row':''}">${selection}${group}<td>${esc(x.subject)}</td>${extra}<td class="num">${money(x.budget)}</td><td class="num">${money(split.confirmed)}</td><td class="num">${money(split.pending)}</td>${balance}${availableCell(Number(x.balance||0),Number(x.available_balance||0))}<td class="action-col"><button type="button" class="smallbtn" data-action="edit-budget" data-id="${x.id}">編輯</button></td></tr>`}).join('');
+  const full=fullBudgetColumns(),detailHeaders=full?
+   ['選取','預算編號','經費類別','單位','經費屬性','預算科目','初始預算','流入','流出','流用後預算','已核銷','待核銷','可用餘額','對帳餘額','操作']:
+   ['選取','單位／類別／屬性','預算科目','流用後預算','已核銷','待核銷','可用餘額','操作'];
+  const rows=ordered.map(x=>{
+   const split=budgetExpenseSplit(x);
+   const selection=`<td><input class="budget-select" type="checkbox" value="${x.id}" onclick="event.stopPropagation();updateBulkCount('budget')"></td>`;
+   const group=full?`<td>${esc(x.budget_code||'')}</td><td>${esc(x.source)}</td><td>${esc(x.owner)}</td><td>${esc(x.category)}</td>`:`<td>${esc(x.owner)}／${esc(x.source)}／${esc(x.category)}</td>`;
+   const extra=full?`${availableCell(x.initial)}${flowCell(x.incoming,x.planned_inbound,'+')}${flowCell(x.outgoing,x.reserved_out,'−')}`:'';
+   return `<tr class="${x.available_balance<0?'budget-over-row':''}">${selection}${group}<td>${esc(x.subject)}</td>${extra}
+    ${availableCell(x.budget)}${availableCell(split.confirmed)}${availableCell(split.pending)}
+    ${availableCell(x.available_balance)}${full?availableCell(x.company_balance):''}
+    <td class="action-col"><button type="button" class="smallbtn" data-action="edit-budget" data-id="${x.id}">編輯</button></td></tr>`
+  }).join('');
  const modeTabs=`<nav class="workspace-tabs budget-mode-tabs" role="tablist" aria-label="專案經費檢視模式">${[['summary','專案經費總表'],['detail','預算明細']].map(([key,label],index)=>`<button type="button" role="tab" class="workspace-tab budget-mode-tab ${mode===key?'active':''}" data-mode="${key}" aria-selected="${mode===key}" tabindex="${mode===key?0:-1}" onclick="setBudgetMode('${key}')" onkeydown="budgetTabKey(event,${index})">${label}</button>`).join('')}</nav>`;
   const statusTabs=mode==='detail'?`<div class="toolbar status-tabs">${[['normal','正常'],['over','超支'],['all','總覽']].map(([k,t])=>`<button class="status-tab ${status===k?'active':''}" onclick="S.budgetStatus='${k}';render()">${k==='over'&&counts.over?`⚠️${t}`:t} ${tabCount(counts[k])}</button>`).join('')}</div>`:'';
  const tools=mode==='detail'?bulkToolbar('budget','<button class="danger" onclick="bulkDelete(\'budget\',\'budget_bulk_delete\',\'預算明細\')">刪除</button>'):'';
@@ -1136,15 +1216,52 @@ function transferModal(id){
   '<div class="transfer-to-subject">'+selectField('8. 流入預算科目','to_subject',old?.to_subject||'',src?optList('subject'):[],false)+'</div>'+
   '<div class="transfer-amount">'+field('9. 流用金額','amount',old?.amount??'',false,'number')+'</div>'+
   '<div class="field full transfer-limit-field"><div class="note" id="transferLimit">選擇流出項目後顯示可流出金額。</div></div>'+textarea('備註','note',old?.note||'')+'</form>';
-  modal(id?'編輯經費流用':'新增經費流用',body,async()=>{const data=formData('#transferForm');const missing=data.status==='executed'&&!budgets().some(x=>x.source===data.source&&x.owner===data.to_owner&&x.subject===data.to_subject&&x.category===data.to_category)?[{source:data.source,to_owner:data.to_owner,to_subject:data.to_subject,to_category:data.to_category}]:[];if(missing.length&&!await showTransferBudgetCreateConfirmation(missing))return false;const confirmFlags={};let result=await api({op:'transfer_save',data,confirm_missing_budget_item:missing.length>0});while(result.confirmation_required){const shortfall=result.reason==='available_shortfall',flag=shortfall?'confirm_shortfall':'confirm_overdraw';if(confirmFlags[flag])throw Error('儲存確認未完成，請重新整理後再試。');const lines=shortfall?['執行後，以下科目的待核銷或規劃流出會沒有預算支應：',...result.shortfalls.map(x=>`• ${x.owner}／${x.category}／${x.subject}：不夠 ${money(x.amount)} 元`)]:['以下科目會不夠用：',...result.overdraws.map(x=>`• ${x.owner}／${x.category}／${x.subject}：扣掉已核銷後 ${money(x.before_balance)} → ${money(x.after_balance)} 元`)];if(await choiceDialog({title:shortfall?'執行流用後可用餘額會不夠':'編輯後科目餘額會不夠用',lines,buttons:[{label:'返回修改',value:'return',className:'ghost'},{label:'仍要儲存',value:'save',className:'primary'}],focus:'save'})!=='save')return false;confirmFlags[flag]=true;result=await api({op:'transfer_save',data,confirm_missing_budget_item:missing.length>0,...confirmFlags})}if(id){closeModal();await load();toast('經費流用已儲存');return}await load();const f=$('#transferForm');for(const name of ['status','source','from_owner','from_category','from_subject','to_owner','to_category','to_subject'])setChoiceValue(f.elements[name],'');for(const name of ['date','amount','note'])f.elements[name].value='';refresh();modalDirty=false;f.elements.status.focus();toast('已儲存，可繼續新增');return false},{headerButton:'<button type="button" class="transfer-budget-head-button" onclick="openTransferBudgetPanel()">檢視預算明細 ↗</button>'});
+  modal(id?'編輯經費流用':'新增經費流用',body,async()=>{
+   const data=formData('#transferForm');
+   const missing=data.status==='executed'&&!transferBudget(data.source,data.to_owner,data.to_category,data.to_subject)
+    ?[{source:data.source,to_owner:data.to_owner,to_subject:data.to_subject,to_category:data.to_category}]:[];
+   if(missing.length&&!await showTransferBudgetCreateConfirmation(missing))return false;
+   const payload={op:'transfer_save',data,confirm_missing_budget_item:missing.length>0};
+   let result=await api(payload);
+   if(result.confirmation_required){
+    const lines=result.overdraws.map(x=>`• ${x.owner}／${x.category}／${x.subject}：對帳餘額 ${money(x.before_balance)} → ${money(x.after_balance)} 元`);
+    const buttons=[{label:'返回修改',value:'return',className:'ghost'},{label:'仍要儲存',value:'save',className:'primary'}];
+    if(await choiceDialog({title:'編輯後對帳餘額為負',lines,buttons,focus:'save'})!=='save')return false;
+    result=await api({...payload,confirm_overdraw:true});
+    if(result.confirmation_required)throw Error('儲存確認未完成，請重新整理後再試。');
+   }
+   if(id){
+    closeModal();
+    await load();
+    toast('經費流用已儲存');
+    return
+   }
+   await load();
+   const f=$('#transferForm');
+   for(const name of ['status','source','from_owner','from_category','from_subject','to_owner','to_category','to_subject'])setChoiceValue(f.elements[name],'');
+   for(const name of ['date','amount','note'])f.elements[name].value='';
+   refresh();
+   modalDirty=false;
+   f.elements.status.focus();
+   toast('已儲存，可繼續新增');
+   return false
+  },{headerButton:'<button type="button" class="transfer-budget-head-button" onclick="openTransferBudgetPanel()">檢視預算明細 ↗</button>'});
  const f=$('#transferForm');
  const requiredNames=['date','source','from_owner','from_category','from_subject','to_owner','to_category','to_subject','amount'];
- const setRequired=(name,required)=>{const input=f.elements[name];if(input)input.required=required;const label=input?.closest('.field')?.querySelector('label');if(label){label.querySelector('.field-mark')?.remove();label.insertAdjacentHTML('beforeend',marker(required))}};
+ const setRequired=(name,required)=>{
+  const input=f.elements[name];
+  if(input)input.required=required;
+  const label=input?.closest('.field')?.querySelector('label');
+  if(label){
+   label.querySelector('.field-mark')?.remove();
+   label.insertAdjacentHTML('beforeend',marker(required));
+  }
+ };
  const refresh=()=>{
   const d=formData('#transferForm',false),planned=d.status==='planned',executed=d.status==='executed';
   requiredNames.forEach(name=>setRequired(name,executed));
   const hint=$('#transferStatusHint');
-  if(hint)hint.textContent=planned?'規劃中的欄位可先留白；流出經費類別、單位、屬性、科目與金額填齊後，系統才會保留流出金額。未填齊流出項目或金額時，只記錄需求，不會保留金額。':'';
+  if(hint)hint.textContent=planned?'規劃中的欄位可先留白。填齊流出項目和金額就會扣款，流入項目有相符的預算明細才會加回。':'';
   transferLimitCache=null;
   setChoiceOptions(f.elements.from_owner,d.source?transferOutOwners(d.source,old):[],d.source?'沒有可流出的單位':'請先選擇經費類別');
   setChoiceOptions(f.elements.from_category,d.source&&d.from_owner?transferOutAttributes(d.source,d.from_owner,old):[],d.from_owner?'沒有可流出的經費屬性':'請先選擇流出單位');
@@ -1157,7 +1274,13 @@ function transferModal(id){
   if(d.from_category&&d.to_category!==d.from_category)setChoiceValue(f.elements.to_category,d.from_category);
   let targets=d.to_category?transferTargetSubjects(d.source,d.to_category,old):[];
   if(d.to_owner===d.from_owner&&d.to_category===d.from_category)targets=targets.filter(x=>x!==d.from_subject);
-  const targetDetails=d.to_owner?targets.map(subject=>{const item=transferBudget(d.source,d.to_owner,d.to_category,subject),inbound=transferPlannedInbound(d.source,d.to_owner,d.to_category,subject),available=Number(item?.available_balance||0),uncovered=available-Number(item?.covered_in||0),after=uncovered+inbound;let label;if(!item)label=`${subject}　（此單位尚無明細）`;else if(after<0)label=`${subject}　⚠️需補 ${money(-after)}${inbound>0?`（已規劃流入 ${money(inbound)}）`:''}`;else if(uncovered<0)label=`${subject}　已規劃補足（規劃流入 ${money(inbound)}）`;else label=`${subject}　可用 ${money(available)}${inbound>0?`（另有規劃流入 ${money(inbound)}）`:''}`;return{subject,after,missing:!item,label}}).sort((a,b)=>Number(a.missing)-Number(b.missing)||(a.missing?0:a.after-b.after)||a.subject.localeCompare(b.subject,'zh-Hant')):targets.map(subject=>({subject,label:subject}));
+  const targetDetails=d.to_owner?targets.map(subject=>{
+   const item=transferBudget(d.source,d.to_owner,d.to_category,subject);
+   const available=Number(item?.available_balance||0);
+   const label=available<0?`⚠️需補 ${money(-available)}`:`可用 ${money(available)}`;
+   return {subject,available,missing:!item,label:`${subject}　${label}`};
+  }).sort((a,b)=>Number(a.missing)-Number(b.missing)||a.available-b.available||a.subject.localeCompare(b.subject,'zh-Hant'))
+   :targets.map(subject=>({subject,label:subject}));
   targets=targetDetails.map(x=>x.subject);const targetLabels=d.to_owner?Object.fromEntries(targetDetails.map(x=>[x.subject,x.label])):{};
   setChoiceOptions(f.elements.to_subject,targets,d.to_category?'本專案尚無此經費屬性下的科目，請先到「預算明細」建立配對':'請先選擇流入經費屬性',null,targetLabels);
   showTransferLimit();
@@ -1183,7 +1306,7 @@ function showTransferLimit(){
  const complete=!!(d.source&&d.from_owner&&d.from_category&&d.from_subject),planned=d.status==='planned';
  if(!complete){el.textContent=planned?'流出項目尚未填齊，目前不會流出金額。':'請填妥流出預算明細，才能查看可流出金額。';return}
  if(!transferBudget(d.source,d.from_owner,d.from_category,d.from_subject)){el.textContent='找不到完全相符的流出預算明細，無法流出。';return}
- if(!(d.to_owner&&d.to_category&&d.to_subject)){el.textContent='選好流出與流入科目後，這裡會顯示最多可流出多少。';return}
+ if(!planned&&!(d.to_owner&&d.to_category&&d.to_subject)){el.textContent='選好流出與流入科目後，這裡會顯示最多可流出多少。';return}
  const key=JSON.stringify(['id','status','date','source','from_owner','from_category','from_subject','to_owner','to_category','to_subject'].map(k=>d[k]||''));
  if(transferLimitCache?.key===key){paintTransferLimit(transferLimitCache.value);return}
  const seq=++transferLimitSeq;el.textContent='計算可流出金額…';clearTimeout(transferLimitTimer);
@@ -1197,11 +1320,12 @@ function paintTransferLimit(v){
  if(v.max==null){el.textContent=v.message||'無法計算可流出金額';return}
  const amount=numericMoney(form.elements.amount),why=v.reason?(v.reason.startsWith('＝')?' '+v.reason:'：'+v.reason):'';
  let head=v.min>1?`金額可填 ${money(v.min)}～${money(v.max)} 元`:`最多可流出 ${money(v.max)} 元`,lines=[];
- if(amount>v.max)head=`不能流出：最多 ${money(v.max)} 元，請改小金額`;
+ if(v.retained&&amount===v.retained)head='保留原流用金額';
+ else if(amount>v.max)head=`不能流出：最多 ${money(v.max)} 元，請改小金額`;
  else if(amount&&amount<v.min)head=`不能修改：最少 ${money(v.min)} 元，請改大金額`;
  if(v.min>1){lines.push(`・最多 ${money(v.max)}${why}`);lines.push(`・最少 ${money(v.min)}：${v.min_reason}`)}
  else if(v.reason)lines.push(v.reason);
- const bad=amount>v.max||(amount&&amount<v.min);
+ const bad=amount!==v.retained&&(amount>v.max||(amount&&amount<v.min));
  el.innerHTML=`<b class="${bad?'negative':''}">${esc(head)}</b>`+lines.map(x=>`<br><span class="transfer-limit-reason">${esc(x)}</span>`).join('');
 }
 

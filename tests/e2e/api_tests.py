@@ -146,7 +146,7 @@ def check_186_187():
     p = item(pid, '甲組', '印刷費'); m = item(pid, '甲組', '雜支'); t = item(pid, '甲組', '國內旅費'); b = item(pid, '乙組', '印刷費')
     R.check('#186 甲印刷費：待核銷 90,000、可用餘額 −20,000', (p['pending_spent'], p['available_balance']) == (90000, -20000), (p['pending_spent'], p['available_balance']))
     R.check('#186 甲雜支可用 20,000、國內旅費可用 50,000（可流出依此由高到低）', (m['available_balance'], t['available_balance']) == (20000, 50000), (m['available_balance'], t['available_balance']))
-    R.check('#186／#196 乙印刷費帳面 −5,000 由跨單位規劃補到可用 0、規劃流入 30,000（規劃後可用仍 25,000）', (b['balance'], b['available_balance'], b['planned_inbound'], b['available_balance'] - b['covered_in'] + b['planned_inbound']) == (-5000, 0, 30000, 25000), (b['balance'], b['available_balance'], b.get('planned_inbound'), b.get('covered_in')))
+    R.check('#208 乙印刷費：跨單位規劃流入 30,000 完整計入（流入 30,000、可用 25,000），對帳餘額只算已核銷 5,000', (b['incoming'], b['planned_inbound'], b['budget'], b['available_balance'], b['company_balance']) == (30000, 30000, 50000, 25000, 5000), (b['incoming'], b.get('planned_inbound'), b['budget'], b['available_balance'], b['company_balance']))
     X186 = dict(project_id=pid, date='2026/04/02', source='補助款', from_owner='甲組', from_subject='印刷費', from_category='業務費', to_category='業務費')
     R.expect_error('#188 可用餘額為負：已流用最多 0 元', c.err('transfer_save', data=dict(X186, status='executed', to_owner='甲組', to_subject='國內旅費', amount=80000)), '不能流出：最多 0 元，請改小金額')
     R.expect_error('#188 可用餘額為負：規劃中也最多 0 元', c.err('transfer_save', data=dict(X186, status='planned', to_owner='乙組', to_subject='印刷費', amount=10000)), '不能流出：最多 0 元，請改小金額')
@@ -155,7 +155,8 @@ def check_186_187():
         plan_print = db.execute("INSERT INTO transfers(project_id,date,source,from_owner,from_subject,from_category,to_owner,to_subject,to_category,from_budget_item_id,amount,status,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (pid, '2026-04-03', '補助款', '甲組', '印刷費', '業務費', '乙組', '印刷費', '業務費', p['id'], 10000, 'planned', '舊資料')).lastrowid
     res = c.act('transfer_bulk_execute', project_id=pid, ids=[plan_print])
     R.check('#186 舊資料批次轉已流用：仍要求確認並列出之後會不夠的科目（甲印刷費 30,000）', res.get('confirmation_required') and any(x['subject'] == '印刷費' and x['owner'] == '甲組' and x['amount'] == 30000 for x in res.get('shortfalls', [])) and next(x for x in c.data()['transfers'] if x['id'] == plan_print)['status'] == 'planned', res)
-    R.expect_error('#188 舊資料編輯規劃流用：最多只能改到可用餘額（0 元）', c.err('transfer_save', data=dict(X186, id=plan_print, status='planned', to_owner='乙組', to_subject='印刷費', amount=10000)), '不能流出：最多 0 元，請改小金額')
+    R.check('#208 舊資料只改備註、金額不變：保留原金額可存', c.err('transfer_save', data=dict(X186, id=plan_print, status='planned', to_owner='乙組', to_subject='印刷費', amount=10000, note='只改備註')) is None)
+    R.expect_error('#208 舊資料把金額改大：最多只能到可用餘額（0 元）', c.err('transfer_save', data=dict(X186, id=plan_print, status='planned', to_owner='乙組', to_subject='印刷費', amount=10001)), '不能流出：最多 0 元，請改小金額')
 
     R.sec('S188 流出上限＝可用餘額（第 188 項選項 C）')
     pid = mkproject('P-188', total=1000000)
@@ -195,7 +196,7 @@ def check_186_187():
     src_text = '\n'.join((ROOT / 'src' / n).read_text(encoding='utf-8') for n in ('app.py', 'ledger.py', 'static/app.js', 'static/budget-panel.js', 'static/terms.js'))
     R.check('#188-E src/ 不再出現「公司帳」「流用科目變更」「transfer-limit-warning」', all(w not in src_text for w in ('公司帳', '流用科目變更', 'transfer-limit-warning')), [w for w in ('公司帳', '流用科目變更', 'transfer-limit-warning') if w in src_text])
 
-    R.sec('S187 跨單位規劃流入支應日期未填齊的核銷')
+    R.sec('S208 跨單位規劃流用在我的帳雙邊計入（取代 #187）')
     pid = mkproject('P-187', total=1000000)
     c.act('reference_save_many', project_id=pid, kind='owner', values=['甲組', '乙組'])
     c.act('reference_save_many', project_id=pid, kind='subject', values=['雜支', '印刷費', '國內旅費'])
@@ -204,75 +205,50 @@ def check_186_187():
     c.act('transfer_save', data=dict(project_id=pid, status='planned', date='2026/04/01', source='補助款', from_owner='甲組', from_subject='雜支', from_category='業務費', to_owner='乙組', to_subject='印刷費', to_category='業務費', amount=5000))
     plan = max(x['id'] for x in c.data()['transfers'] if x['project_id'] == pid)
     tr = lambda: next(x for x in c.data()['transfers'] if x['id'] == plan)
-    R.check('#187 跨單位規劃流用標示可支應', tr()['supports_undated'] is True, tr())
-    wait_batch = create_test_batch(pid, '', '187 等待核准')
+    R.check('#208 規劃 5,000：甲雜支可用 45,000、乙印刷費可用 5,000', (item(pid, '甲組', '雜支')['available_balance'], item(pid, '乙組', '印刷費')['available_balance']) == (45000, 5000))
     def exp(batch, amount, eid=None, voucher='2026/03/01', owner='乙組', subject='印刷費'):
         data = dict(project_id=pid, batch_id=batch, source='補助款', owner=owner, subject=subject, category='業務費', amount=amount, voucher_date=voucher)
         if eid: data['id'] = eid
         return data
-    res = c.act('expense_save', data=exp(wait_batch, 5000))
-    if res.get('confirmation_required'): res = c.act('expense_save', data=exp(wait_batch, 5000), overspend_confirmed=True)
+    filled = create_test_batch(pid, '2026/03/01', '208 已填日期')
+    res = c.act('expense_save', data=exp(filled, 5000))
     eid = res.get('id')
-    R.check('#187 乙剩 0：規劃中 5,000 時可記 5,000 日期空白核銷', bool(eid) and next(x for x in c.data()['expenses'] if x['id'] == eid)['dates_incomplete'], res)
-    R.expect_error('#187 再記 1 元日期空白核銷被擋', c.err('expense_save', data=exp(wait_batch, 1)), '不夠')
-    filled = create_test_batch(pid, '2026/03/01', '187 已填日期')
-    R.expect_error('#187 編輯：把該筆移到日期齊全批次被擋（要等流用）', c.err('expense_save', data=exp(filled, 5000, eid)), '要等')
-    future = (TODAY + timedelta(days=3)).strftime('%Y/%m/%d')
-    future_batch = create_test_batch(pid, future, '187 未來登錄日期')
-    R.expect_error('#187 未來登錄日期視為日期齊全：被擋', c.err('expense_save', data=exp(future_batch, 5000, eid)), '要等')
-    R.expect_error('#187 批次面板填登錄日期：先擋下，不先詢問科目超支', c.err('batch_save', data=dict(id=wait_batch, project_id=pid, submitted_date='2026/03/01', description='187 等待核准')), '要等')
-    R.expect_error('#187 批次面板填登錄日期：已確認科目超支仍被擋', c.err('batch_save', data=dict(id=wait_batch, project_id=pid, submitted_date='2026/03/01', description='187 等待核准'), overspend_confirmed=True), '要等')
-    R.check('#187 擋下後核銷仍為日期空白', next(x for x in c.data()['expenses'] if x['id'] == eid)['dates_incomplete'] and next(x for x in c.data()['batches'] if x['id'] == wait_batch)['submitted_date'] in ('', None))
+    R.check('#208 日期齊全的核銷也可用規劃流入（不再限日期空白）', bool(eid) and not res.get('confirmation_required') and next(x for x in c.data()['expenses'] if x['id'] == eid)['status'] == 'confirmed', res)
+    R.check('#208 乙印刷費可用 0、對帳餘額 −5,000（首頁提醒用）', (item(pid, '乙組', '印刷費')['available_balance'], item(pid, '乙組', '印刷費')['company_balance']) == (0, -5000), item(pid, '乙組', '印刷費'))
+    R.expect_error('#208 再記 1 元被乙組額度擋下', c.err('expense_save', data=exp(filled, 1), overspend_confirmed=True), '還差 1 元')
     edit = lambda amount, **kw: dict(id=plan, project_id=pid, status='planned', date='2026/04/01', source='補助款', from_owner=kw.get('from_owner', '甲組'), from_subject=kw.get('from_subject', '雜支'), from_category='業務費', to_owner=kw.get('to_owner', '乙組'), to_subject='印刷費', to_category='業務費', amount=amount)
-    R.expect_error('#187／#193 規劃流用調低為 4,000 被擋：訊息與畫面一致寫最少 5,000', c.err('transfer_save', data=edit(4000)), '不能修改：最少 5,000 元，請改大金額（乙組已有待核銷要用這筆錢')
-    R.expect_error('#187 規劃流用改流入甲組被擋', c.err('transfer_save', data=edit(5000, to_owner='甲組')), '超支')
-    lim187 = c.act('transfer_limit', data=edit(5000))
-    R.check('#193 試算：編輯此規劃可填 5,000～上限，並說明最少的原因', lim187.get('min') == 5000 and lim187.get('max', 0) >= 5000 and '乙組已有待核銷要用這筆錢' in lim187.get('min_reason', ''), lim187)
-    R.check('#193 試算的最少可存：改成 5,000 不被擋', c.err('transfer_save', data=edit(5000)) is None)
-    R.expect_error('#187 刪除規劃流用被擋：刪除後乙組會超支 5,000 元', c.err('transfer_bulk_delete', project_id=pid, ids=[plan]), '刪除後乙組會超支 5,000 元')
+    R.expect_error('#208 規劃流用調低為 4,000 被擋（乙組已有支出）', c.err('transfer_save', data=edit(4000)), '最少 5,000 元')
+    R.expect_error('#208 規劃流用改流入甲組被擋', c.err('transfer_save', data=edit(5000, to_owner='甲組')), '超支')
+    lim = c.act('transfer_limit', data=edit(5000))
+    R.check('#208 試算：編輯此規劃最少 5,000 並說明原因', lim.get('min') == 5000 and lim.get('max', 0) >= 5000 and '乙組' in lim.get('min_reason', ''), lim)
+    R.check('#208 試算的最少可存：改成 5,000 不被擋', c.err('transfer_save', data=edit(5000)) is None)
+    R.expect_error('#208 刪除規劃流用被擋：刪除後乙組會超支 5,000 元', c.err('transfer_bulk_delete', project_id=pid, ids=[plan]), '刪除後乙組會超支 5,000 元')
     src_item = item(pid, '甲組', '雜支')['id']
-    imp = c.act('deletion_impact', project_id=pid, entity='budget', ids=[src_item])
-    R.check('#187 刪除流出預算明細（連帶刪規劃流用）預覽不可刪除', not imp['deletable'], imp.get('blocking') or imp)
-    R.expect_error('#187 刪除流出預算明細被後端擋下', c.err('budget_bulk_delete', project_id=pid, ids=[src_item]), '超支')
-    R.check('#187 擋下後規劃流用仍存在且為 5,000', tr()['status'] == 'planned' and tr()['amount'] == 5000, tr())
+    R.expect_error('#208 刪除流出預算明細（連帶刪規劃流用）被後端擋下', c.err('budget_bulk_delete', project_id=pid, ids=[src_item]), '超支')
+    R.check('#208 擋下後規劃流用仍存在且為 5,000', tr()['status'] == 'planned' and tr()['amount'] == 5000, tr())
     res = c.act('budget_save', data=dict(project_id=pid, source='補助款', owner='乙組', subject='國內旅費', category='業務費', initial=0))
-    R.check('#187 乙靠規劃流入時，新增 0 元預算明細不被單位檢查誤擋', res.get('ok'), res)
-    csv_text = '登錄日期,憑證日期,經費類別,單位,經費屬性,預算科目,核銷金額,批次說明,付款對象,分配金額,備註\n2026/03/02,2026/03/02,補助款,乙組,業務費,印刷費,1,187 匯入,,,\n'
-    try:
-        pv = c.post('/api/preview-expenses', {'project_id': pid, 'files': [Client.file('187.csv', csv_text)]}); preview_blocked = bool(pv.get('errors'))
-    except ApiError:
-        preview_blocked = True
-    R.check('#187 匯入預覽：乙日期齊全 1 元被擋', preview_blocked, locals().get('pv'))
-    # 同單位（同控管組）規劃流用不可支應，且圈存仍保護
+    R.check('#208 乙靠規劃流入時，新增 0 元預算明細不被誤擋', res.get('ok'), res)
+    # 同單位規劃：只在科目間移動，甲組額度不變
     c.act('transfer_save', data=dict(project_id=pid, status='planned', date='2026/04/05', source='補助款', from_owner='甲組', from_subject='雜支', from_category='業務費', to_owner='甲組', to_subject='印刷費', to_category='業務費', amount=10000))
-    same = max(x['id'] for x in c.data()['transfers'] if x['project_id'] == pid)
-    d = c.data(); rooms = d['cap_rooms'][str(pid)]
+    rooms = c.data()['cap_rooms'][str(pid)]
     jia_combo = rooms['combo'][json.dumps(['甲組', '補助款', '業務費'], ensure_ascii=False, separators=(',', ':'))]
-    R.check('#187 同單位規劃流用不標示可支應，甲控管組可支應流入為 0', next(x for x in d['transfers'] if x['id'] == same)['supports_undated'] is False and jia_combo['inbound'] == 0, (jia_combo,))
-    R.check('#187 對照視窗用的規劃流入含同單位（甲印刷費 10,000）', item(pid, '甲組', '印刷費')['planned_inbound'] == 10000, item(pid, '甲組', '印刷費').get('planned_inbound'))
-    jia_wait = create_test_batch(pid, '', '187 甲待核銷')
-    R.expect_error('#187 甲日期空白 35,001 被擋（同單位圈存仍保護）', c.err('expense_save', data=exp(jia_wait, 35001, owner='甲組', subject='雜支')), '')
-    res = c.act('expense_save', data=exp(jia_wait, 35000, owner='甲組', subject='雜支'))
-    if res.get('confirmation_required'): res = c.act('expense_save', data=exp(jia_wait, 35000, owner='甲組', subject='雜支'), overspend_confirmed=True)
-    R.check('#187 甲日期空白 35,000 可記（50,000 − 5,000 − 10,000）', res.get('ok') and res.get('id'), res)
+    R.check('#208 同單位規劃：甲印刷費可用 10,000、甲組控管組仍 45,000', item(pid, '甲組', '印刷費')['available_balance'] == 10000 and jia_combo == 45000, (item(pid, '甲組', '印刷費')['available_balance'], jia_combo))
+    jia_wait = create_test_batch(pid, '', '208 甲待核銷')
+    R.expect_error('#208 甲 45,001 被擋', c.err('expense_save', data=exp(jia_wait, 45001, owner='甲組', subject='雜支')), '還差 1 元')
+    res = c.act('expense_save', data=exp(jia_wait, 45000, owner='甲組', subject='雜支'))
+    if res.get('confirmation_required'): res = c.act('expense_save', data=exp(jia_wait, 45000, owner='甲組', subject='雜支'), overspend_confirmed=True)
+    R.check('#208 甲 45,000 可記（50,000 − 跨單位 5,000；同單位 10,000 仍在甲組）', res.get('ok') and res.get('id'), res)
     c.act('expense_bulk_delete', project_id=pid, ids=[res['id']]) if res.get('id') else None
-    # 核准：轉已流用 → 可轉回規劃中 → 再轉已流用 → 補日期 → 不可轉回
+    # 核准：轉已流用 → 我的帳不變、對帳餘額變動；解鎖後可轉回規劃中
+    before = {k: v['available_balance'] for k, v in ((o + s_, item(pid, o, s_)) for o, s_ in (('甲組', '雜支'), ('乙組', '印刷費')))}
     c.act('transfer_bulk_execute', project_id=pid, ids=[plan], confirm_missing_budget_items=True)
-    R.check('#187 規劃流用轉為已流用成功', tr()['status'] == 'executed', tr())
+    after = {k: v['available_balance'] for k, v in ((o + s_, item(pid, o, s_)) for o, s_ in (('甲組', '雜支'), ('乙組', '印刷費')))}
+    R.check('#208 轉已流用：我的帳不變、乙印刷費對帳餘額回到 0', tr()['status'] == 'executed' and before == after and item(pid, '乙組', '印刷費')['company_balance'] == 0, (before, after, item(pid, '乙組', '印刷費')['company_balance']))
+    c.act('transfer_bulk_unlock', project_id=pid, ids=[plan])
     res = c.act('transfer_bulk_plan', project_id=pid, ids=[plan])
-    if res.get('confirmation_required'): res = c.act('transfer_bulk_plan', project_id=pid, ids=[plan], confirm_overdraw=True)
-    R.check('#187 乙核銷日期空白時，已流用可轉回規劃中', tr()['status'] == 'planned' and not res.get('blocked'), res)
-    c.act('transfer_bulk_execute', project_id=pid, ids=[plan], confirm_missing_budget_items=True)
-    res = c.act('batch_save', data=dict(id=wait_batch, project_id=pid, submitted_date='2026/03/01', description='187 等待核准'))
-    if res.get('confirmation_required'): res = c.act('batch_save', data=dict(id=wait_batch, project_id=pid, submitted_date='2026/03/01', description='187 等待核准'), overspend_confirmed=True)
-    e = next(x for x in c.data()['expenses'] if x['id'] == eid)
-    R.check('#187 流用已流用後補登錄日期成功，核銷變已核銷', res.get('ok') and not e['dates_incomplete'] and e['status'] == 'confirmed', (res, e['status']))
-    res = c.act('transfer_bulk_plan', project_id=pid, ids=[plan])
-    R.check('#187 乙核銷日期已填齊時，不可轉回規劃中', bool(res.get('blocked')) and tr()['status'] == 'executed', res)
-    b = item(pid, '乙組', '印刷費')
-    R.check('#187 乙印刷費已核銷 5,000、預算 5,000（對帳一致）', (b['confirmed_spent'], b['budget']) == (5000, 5000), (b['confirmed_spent'], b['budget']))
-    res = c.act('budget_save', data=dict(project_id=pid, source='補助款', owner='甲組', subject='國內旅費', category='業務費', initial=1000))
-    R.check('#187 合法資料存在時，無關預算新增不被誤擋', res.get('ok'), res)
+    R.check('#208 轉回規劃中會讓對帳餘額變負數：只要求確認、未寫入', res.get('confirmation_required') and not res.get('blocked') and tr()['status'] == 'executed', res)
+    res = c.act('transfer_bulk_plan', project_id=pid, ids=[plan], confirm_overdraw=True)
+    R.check('#208 確認後轉回規劃中，我的帳仍不變', tr()['status'] == 'planned' and after == {k: v['available_balance'] for k, v in ((o + s_, item(pid, o, s_)) for o, s_ in (('甲組', '雜支'), ('乙組', '印刷費')))}, res)
 
 def check_191():
     R.sec('S191 同單位規劃流用：補已超支的部分不重複保留（第 191 項）')
@@ -289,34 +265,27 @@ def check_191():
         return c.err('expense_save', data=dict(project_id=pid, batch_id=undated, source='補助款', owner='丙單位', subject=subject, category='業務費', amount=amount))
     spend('膳費', 14400); spend('出席費', 12000); spend('雜支', 15157)
     combo_key = json.dumps(['丙單位', '補助款', '業務費'], ensure_ascii=False, separators=(',', ':'))
-    room = lambda: c.data()['cap_rooms'][str(pid)]['combo'][combo_key]['base']
-    R.check('#191 情境：同組可用 13,189（印刷費 36,900＋講座鐘點費 17,846－超支 41,557）', room() == 13189, room())
+    room = lambda: c.data()['cap_rooms'][str(pid)]['combo'][combo_key]
+    R.check('#191 情境：同組可用 13,189（印刷費 36,900＋講座鐘點費 17,846－已花 41,557）', room() == 13189, room())
     T = dict(project_id=pid, status='planned', date='2026/05/01', source='補助款', from_owner='丙單位', from_category='業務費', to_owner='丙單位', to_category='業務費')
-    count = lambda: len([x for x in c.data()['transfers'] if x['project_id'] == pid])
-    R.expect_error('#191 先撥後花（講師費未超支）：規劃 13,190 被擋', c.err('transfer_save', data=dict(T, from_subject='印刷費', to_subject='講師費', amount=13190)))
-    R.expect_error('#191 補膳費超支 14,400＋先撥 13,189：規劃 27,590 被擋', c.err('transfer_save', data=dict(T, from_subject='印刷費', to_subject='膳費', amount=27590)))
-    R.check('#191 被擋後沒有新增流用', count() == 0, count())
+    # #208：同組內的規劃流用只在科目間移動，整組可用不變；可流出額＝流出科目可用餘額（取代 #191 的保留規則）
     res = c.act('transfer_save', data=dict(T, from_subject='印刷費', to_subject='膳費', amount=27589))
-    R.check('#191 規劃 印刷費→膳費 27,589 可儲存', res.get('ok'), res)
     meal_plan = max(x['id'] for x in c.data()['transfers'] if x['project_id'] == pid)
-    R.check('#191 組只保留超出超支的 13,189，同組可用變 0', room() == 0, room())
+    R.check('#208 規劃 印刷費→膳費 27,589：膳費可用 13,189、同組可用仍 13,189', res.get('ok') and item(pid, '丙單位', '膳費')['available_balance'] == 13189 and room() == 13189, (res, room()))
+    R.expect_error('#208 印刷費剩 9,311：再規劃 9,312 給講師費被擋', c.err('transfer_save', data=dict(T, from_subject='印刷費', to_subject='講師費', amount=9312)), '最多 9,311 元')
     res = c.act('transfer_save', data=dict(T, from_subject='講座鐘點費', to_subject='出席費', amount=12000))
-    R.check('#191 組可用 0 時，純補超支的規劃（講座鐘點費→出席費 12,000）仍可儲存', res.get('ok') and room() == 0, (res, room()))
-    msg = spend_err('雜支', 1)
-    R.expect_error('#191 組可用 0：核銷雜支 1 元被擋', msg)
-    R.check('#191 擋下訊息只列需保留的金額並註明補超支部分', msg is not None and '印刷費 → 丙單位／業務費／膳費 13,189 元（另 14,400 元補已超支，不需保留）' in msg and '出席費' not in msg, msg)
-    R.expect_error('#191 核銷膳費 13,190 元被擋（超過先撥給膳費的 13,189）', spend_err('膳費', 13190))
+    R.check('#208 講座鐘點費→出席費 12,000：出席費可用 0、同組可用不變', res.get('ok') and item(pid, '丙單位', '出席費')['available_balance'] == 0 and room() == 13189, (res, room()))
+    R.expect_error('#208 核銷膳費 13,190 元超過同組可用被擋', spend_err('膳費', 13190), '還差 1 元')
     res = spend('膳費', 13189)
-    R.check('#191 核銷膳費 13,189 元可儲存（使用先撥給膳費的錢）', res.get('ok') and room() == 0, (res, room()))
+    R.check('#208 核銷膳費 13,189 元可儲存，同組可用 0', res.get('ok') and room() == 0, (res, room()))
     expense_id = res.get('id')
     res = c.act('expense_save', data=dict(id=expense_id, project_id=pid, batch_id=undated, source='補助款', owner='丙單位', subject='膳費', category='業務費', amount=10000))
-    R.check('#191 編輯膳費核銷 13,189→10,000 可儲存，組可用 0（多出的 3,189 回到膳費的保留）', res.get('ok') and room() == 0, (res, room()))
+    R.check('#208 編輯膳費核銷 13,189→10,000，同組可用 3,189', res.get('ok') and room() == 3189, (res, room()))
     res = c.act('transfer_save', data=dict(T, id=meal_plan, status='executed', from_subject='印刷費', to_subject='膳費', amount=27589))
     m = item(pid, '丙單位', '膳費'); p = item(pid, '丙單位', '印刷費')
-    R.check('#191 規劃 印刷費→膳費 轉為已流用可儲存，膳費預算 27,589、印刷費可用 9,311', res.get('ok') and m['budget'] == 27589 and p['available_balance'] == 9311, (res, m['budget'], p['available_balance']))
-    R.check('#191 轉為已流用後不再保留：膳費尚未花用的 3,189 回到同組可用', room() == 3189, room())
+    R.check('#208 規劃 印刷費→膳費 轉為已流用：我的帳不變（膳費預算 27,589、印刷費可用 9,311、同組 3,189）', res.get('ok') and m['budget'] == 27589 and p['available_balance'] == 9311 and room() == 3189, (res, m['budget'], p['available_balance'], room()))
 
-    R.sec('S191 先撥後花仍受保護（第 98 項回歸）')
+    R.sec('S191 規劃流入的錢屬於流入科目（#208）')
     pid = mkproject('P-191B', total=1000000)
     c.act('reference_save_many', project_id=pid, kind='owner', values=['甲組'])
     c.act('reference_save_many', project_id=pid, kind='subject', values=['雜支', '講師費', '印刷費'])
@@ -325,10 +294,11 @@ def check_191():
     res = c.act('transfer_save', data=dict(project_id=pid, status='planned', date='2026/05/01', source='補助款', from_owner='甲組', from_subject='雜支', from_category='業務費', to_owner='甲組', to_subject='講師費', to_category='業務費', amount=10000))
     batch = create_test_batch(pid, '', '191B 待核銷')
     E = dict(project_id=pid, batch_id=batch, source='補助款', owner='甲組', category='業務費')
-    R.expect_error('#191 規劃撥給講師費 10,000 後，核銷印刷費 1 元被擋', c.err('expense_save', data=dict(E, subject='印刷費', amount=1)), '如需動用，請先調整相關規劃')
-    R.expect_error('#191 核銷講師費 10,001 被擋', c.err('expense_save', data=dict(E, subject='講師費', amount=10001)))
+    R.check('#208 規劃後雜支可用 0、講師費可用 10,000', (item(pid, '甲組', '雜支')['available_balance'], item(pid, '甲組', '講師費')['available_balance']) == (0, 10000))
+    R.expect_error('#208 核銷講師費 10,001 被擋', c.err('expense_save', data=dict(E, subject='講師費', amount=10001)), '還差 1 元')
     res = c.act('expense_save', data=dict(E, subject='講師費', amount=10000))
-    R.check('#191 流用仍在規劃中時，核銷講師費 10,000 可儲存（使用先撥的錢）', res.get('ok'), res)
+    R.check('#208 流用仍在規劃中時，核銷講師費 10,000 可儲存', res.get('ok'), res)
+    R.expect_error('#208 整組用完後核銷印刷費 1 元被擋', c.err('expense_save', data=dict(E, subject='印刷費', amount=1)), '還差 1 元')
 
 
 def check_192():
@@ -363,8 +333,8 @@ def check_192():
     R.check('#192 印刷費可用餘額顯示科目自己的數字 36,500（不再顯示文字）', print_row[col] == 36500, print_row)
     R.check('#192 可用餘額欄全為數字', all(isinstance(r[col], (int, float)) for r in budget_rows[1:]), [r[col] for r in budget_rows[1:]])
     subtotal = next(r for r in budget_rows if str(r[0]).startswith('小計（'))
-    combo = c.data()['cap_rooms'][str(pid)]['combo'][json.dumps(['丙單位', '補助款', '業務費'], ensure_ascii=False, separators=(',', ':'))]['base']
-    R.check('#192 小計可用＝系統實際同組可用 27,746（補膳費超支的規劃 14,400 不重複扣；改前為 13,346）', subtotal[col] == 27746 == combo, (subtotal[col], combo))
+    combo = c.data()['cap_rooms'][str(pid)]['combo'][json.dumps(['丙單位', '補助款', '業務費'], ensure_ascii=False, separators=(',', ':'))]
+    R.check('#208 小計可用＝系統實際同組可用 27,746（同組內規劃 14,400 一進一出）', subtotal[col] == 27746 == combo, (subtotal[col], combo))
     R.check('#192 匯入格式範本 CSV 欄位順序不變', c.get('/api/expense-template.csv')[2].decode('utf-8-sig').splitlines()[0] == '登錄日期,憑證日期,經費類別,單位,經費屬性,預算科目,核銷金額,批次說明,付款對象,分配金額,備註')
 
 
@@ -391,18 +361,18 @@ def check_195():
     labels = [tuple(v or '' for v in r[:3]) for r in total[1:]]
     want_labels = [('自籌款', '業務費', '國內旅費'), ('自籌款', '業務費', '屬性小計'), ('自籌款', '', '類別小計'), ('補助款', '業務費', '印刷費'), ('補助款', '業務費', '膳費'), ('補助款', '業務費', '屬性小計'), ('補助款', '設備費', '電腦設備'), ('補助款', '設備費', '屬性小計'), ('補助款', '', '類別小計'), ('專案合計', '', '')]
     R.check('#195 一般報表總表：每個屬性後有屬性小計、每個類別後有類別小計，最後專案合計', labels == want_labels, labels)
-    cols = [h.index(x) for x in ('流用後預算', '已核銷', '待核銷', '帳面餘額', '可用餘額')]
+    cols = [h.index(x) for x in ('流用後預算', '已核銷', '待核銷', '可用餘額')]
     business = next(r for r in total[1:] if r[0] == '補助款' and r[1] == '業務費' and r[2] == '屬性小計')
     source_sub = next(r for r in total[1:] if r[0] == '補助款' and r[2] == '類別小計')
     rate = h.index('預估執行率（%）')
-    R.check('#195 補助款／業務費屬性小計＝80,000／10,000／6,400／63,600／63,600，執行率 20.5', [business[i] for i in cols] == [80000, 10000, 6400, 63600, 63600] and abs(business[rate] - 20.5) < 0.001, business)
-    R.check('#195 補助款類別小計＝140,000／55,000／6,400／78,600／78,600，執行率 43.86', [source_sub[i] for i in cols] == [140000, 55000, 6400, 78600, 78600] and abs(source_sub[rate] - 43.86) < 0.001, source_sub)
+    R.check('#195 補助款／業務費屬性小計＝80,000／10,000／6,400／63,600，執行率 20.5', [business[i] for i in cols] == [80000, 10000, 6400, 63600] and abs(business[rate] - 20.5) < 0.001, business)
+    R.check('#195 補助款類別小計＝140,000／55,000／6,400／78,600，執行率 43.86', [source_sub[i] for i in cols] == [140000, 55000, 6400, 78600] and abs(source_sub[rate] - 43.86) < 0.001, source_sub)
     grand = total[-1]
     R.check('#195 專案合計不受小計影響＝170,000／63,000／6,400', [grand[i] for i in cols[:3]] == [170000, 63000, 6400], grand)
     R.check('#195 一般報表沒有「餘額說明」工作表', '餘額說明' not in gen and '餘額說明' not in rec, (list(gen), list(rec)))
-    R.check('#195 一般總表下方列點：帳面餘額、可用餘額', total_notes == ['・帳面餘額：流用後預算扣除已核銷與待核銷後的金額。', '・可用餘額：帳面餘額再扣除規劃中的流出；已有規劃流用補足的超支不再算負數。'], total_notes)
+    R.check('#208 一般總表下方列點：可用餘額、流入流出含規劃；沒有帳面餘額欄', total_notes == ['・可用餘額＝流用後預算扣除已核銷與待核銷。', '・流入、流出含規劃中的流用。'] and '帳面餘額' not in h, (total_notes, h))
     _, unit_notes = split(gen['甲組_經費'].iter_rows(values_only=True))
-    R.check('#195 一般單位表下方列點多一點「小計列的可用餘額」', len(unit_notes) == 3 and unit_notes[2].startswith('・小計列的可用餘額：'), unit_notes)
+    R.check('#208 一般單位表下方列點多一點「小計列」', len(unit_notes) == 3 and unit_notes[2].startswith('・小計列為'), unit_notes)
     rec_total, rec_notes = split(rec['專案經費總表'].iter_rows(values_only=True)); _, rec_unit_notes = split(rec['甲組_經費'].iter_rows(values_only=True))
     rec_business = next(r for r in rec_total[1:] if r[0] == '補助款' and r[1] == '業務費' and r[2] == '屬性小計'); rh = rec_total[0]
     R.check('#195 對帳報表總表也有小計，業務費屬性小計對帳餘額＝70,000（不扣待核銷）', [tuple(v or '' for v in r[:3]) for r in rec_total[1:]] == want_labels and rec_business[rh.index('對帳餘額')] == 70000, rec_business)
@@ -415,7 +385,7 @@ def check_195():
     R.check('#195 對帳報表流用紀錄沒有狀態欄，第一欄為流用日期', rec_transfer[0][0] == '流用日期' and '狀態' not in rec_transfer[0], rec_transfer[:1])
     md = c.get('/api/export-data', project_id=pid, scope='all', owner=['甲組'], format='md')[2].decode('utf-8-sig')
     section = md[md.index('## 專案經費總表'):md.index('## 核銷彙總')]
-    R.check('#195 Markdown 總表含小計列，表格下方接列點', '| 屬性小計 |' in section and '| 類別小計 |' in section and '\n- 帳面餘額：流用後預算扣除已核銷與待核銷後的金額。\n- 可用餘額：帳面餘額再扣除規劃中的流出；已有規劃流用補足的超支不再算負數。' in section, section[-400:])
+    R.check('#195 Markdown 總表含小計列，表格下方接列點', '| 屬性小計 |' in section and '| 類別小計 |' in section and '\n- 可用餘額＝流用後預算扣除已核銷與待核銷。\n- 流入、流出含規劃中的流用。' in section, section[-400:])
     st, _, pdf = c.get('/api/export-data', project_id=pid, scope='all', owner=['甲組'], format='pdf')
     R.check('#195 PDF 匯出成功', st == 200 and pdf[:4] == b'%PDF', st)
 
@@ -437,31 +407,32 @@ def check_196():
     for to_owner, to_subject, amount in (('甲組', '膳費', 12000), ('乙組', '膳費', 3000), ('乙組', '雜支', 1000), ('丙組', '膳費', 2000)):
         res = c.act('transfer_save', data=dict(T, to_owner=to_owner, to_subject=to_subject, amount=amount))
         assert res.get('ok'), (to_owner, to_subject, res)
-    got = {(b['owner'], b['subject']): (b['balance'], b['available_balance'], b['covered_in'], b['covered_cross']) for b in budgets(pid)}
-    R.check('#196 流出端印刷費：帳面 30,000、規劃流出 18,000，可用 12,000（不變）', got[('甲組', '印刷費')] == (30000, 12000, 0, 0), got[('甲組', '印刷費')])
-    R.check('#196 同單位補超支：甲組膳費帳面 −10,000，規劃流入 12,000 補到 0', got[('甲組', '膳費')] == (-10000, 0, 10000, 0), got[('甲組', '膳費')])
-    R.check('#196 跨單位補日期未填齊核銷：乙組膳費帳面 −3,000 補到 0', got[('乙組', '膳費')] == (-3000, 0, 3000, 3000), got[('乙組', '膳費')])
-    R.check('#196 流入科目未超支（乙組雜支）不加回，可用 5,000', got[('乙組', '雜支')] == (5000, 5000, 0, 0), got[('乙組', '雜支')])
-    R.check('#196 跨單位但超支來自日期已填核銷（丙組膳費）不加回，可用仍 −2,000', got[('丙組', '膳費')] == (-2000, -2000, 0, 0), got[('丙組', '膳費')])
-    total_available = sum(v[1] for v in got.values())
-    R.check('#196 科目可用合計 20,000＝帳面 25,000－真正預留 5,000（改前 7,000）', total_available == 20000, total_available)
-    R.expect_error('#196 補到 0 的甲組膳費仍不能流出 1 元', c.err('transfer_save', data=dict(T, from_subject='膳費', to_owner='甲組', to_subject='印刷費', amount=1)))
+    # #208：規劃流用在我的帳雙邊完整計入（不分補超支、跨單位、日期），取代 #196 的部分加回
+    got = {(b['owner'], b['subject']): (b['incoming'], b['outgoing'], b['available_balance'], b['company_balance']) for b in budgets(pid)}
+    R.check('#208 流出端印刷費：流出 18,000（全為規劃），可用 12,000、對帳 30,000', got[('甲組', '印刷費')] == (0, 18000, 12000, 30000), got[('甲組', '印刷費')])
+    R.check('#208 同單位：甲組膳費流入 12,000，可用 2,000（超過超支的部分也計入）', got[('甲組', '膳費')] == (12000, 0, 2000, 0), got[('甲組', '膳費')])
+    R.check('#208 跨單位：乙組膳費流入 3,000，可用 0', got[('乙組', '膳費')] == (3000, 0, 0, 0), got[('乙組', '膳費')])
+    R.check('#208 未超支科目也計入：乙組雜支可用 6,000', got[('乙組', '雜支')] == (1000, 0, 6000, 5000), got[('乙組', '雜支')])
+    R.check('#208 日期已填也計入：丙組膳費可用 0，對帳餘額 −2,000（首頁提醒）', got[('丙組', '膳費')] == (2000, 0, 0, -2000), got[('丙組', '膳費')])
+    total_available = sum(v[2] for v in got.values())
+    R.check('#208 科目可用合計 25,000＝預算 40,000－核銷 15,000（規劃流用只是移動）', total_available == 25000, total_available)
+    R.expect_error('#208 甲組膳費可用 2,000：流出 2,001 被擋', c.err('transfer_save', data=dict(T, from_subject='膳費', to_owner='甲組', to_subject='印刷費', amount=2001)), '最多 2,000 元')
     book = xlsx_sheets(c.get('/api/export-data', project_id=pid, scope='all', owner=['甲組', '乙組', '丙組'], format='xlsx')[2])
     def table(name):
         rows = [list(r) for r in book[name].iter_rows(values_only=True)]
         return rows[:next((i for i, r in enumerate(rows) if not any(v not in (None, '') for v in r)), len(rows))]
     total = table('專案經費總表'); h = total[0]; col = h.index('可用餘額')
     grand = total[-1]; attr = next(r for r in total[1:] if r[2] == '屬性小計')
-    R.check('#196 匯出專案合計可用 20,000、屬性小計 20,000', grand[0] == '專案合計' and grand[col] == 20000 and attr[col] == 20000, (grand, attr))
+    R.check('#208 匯出專案合計可用 25,000、屬性小計 25,000', grand[0] == '專案合計' and grand[col] == 25000 and attr[col] == 25000, (grand, attr))
     meal = next(r for r in total[1:] if r[2] == '膳費')
-    R.check('#196 匯出總表膳費列可用＝三單位合計 −2,000', meal[col] == -2000, meal)
+    R.check('#208 匯出總表膳費列可用＝三單位合計 2,000', meal[col] == 2000, meal)
     def unit(owner):
         rows = table(f'{owner}_經費'); uh = rows[0]; c2 = uh.index('可用餘額')
         return next(r[c2] for r in rows if str(r[0]).startswith('小計（')), next(r[c2] for r in rows if r[0] == '單位合計')
-    R.check('#196 乙組單位表小計與單位合計＝5,000（加回跨單位補超支 3,000）', unit('乙組') == (5000, 5000), unit('乙組'))
-    R.check('#200① 甲組單位表單位合計＝各科目可用加總 12,000（印刷費 12,000＋膳費 0），與小計列及系統實際准許額度一致（改前 14,000 未扣同單位先撥保留 2,000）', unit('甲組') == (12000, 12000), unit('甲組'))
-    R.check('#196 丙組單位表小計＝3,000（日期已填，不加回）', unit('丙組')[0] == 3000, unit('丙組'))
-    R.check('#196 控管額度檢查規則不變：丙組待核銷 5,001 元被擋（3,000＋規劃支應 2,000）', c.err('expense_save', data=dict(project_id=pid, batch_id=undated, source='補助款', owner='丙組', subject='雜支', category='業務費', amount=5001)) is not None)
+    R.check('#208 乙組單位表小計與單位合計＝6,000', unit('乙組') == (6000, 6000), unit('乙組'))
+    R.check('#208 甲組單位表單位合計＝各科目可用加總 14,000（印刷費 12,000＋膳費 2,000），與小計列一致', unit('甲組') == (14000, 14000), unit('甲組'))
+    R.check('#208 丙組單位表小計＝5,000', unit('丙組')[0] == 5000, unit('丙組'))
+    R.check('#208 控管額度檢查：丙組待核銷 5,001 元被擋（雜支 5,000＋膳費流入 2,000－已核銷 2,000）', c.err('expense_save', data=dict(project_id=pid, batch_id=undated, source='補助款', owner='丙組', subject='雜支', category='業務費', amount=5001)) is not None)
 
 
 def check_193():
@@ -481,8 +452,9 @@ def check_193():
         d = c.data(); return ([x for x in d['transfers'] if x['project_id'] == pid], [x for x in d['budgets'] if x['project_id'] == pid], d['auto_backup'])
     before = snapshot()
     cases = (
-        ('規劃中 同單位補超支 印刷費→膳費', dict(T, from_subject='印刷費', to_subject='膳費'), 27589, '＝ 補膳費超支 14,400 ＋ 丙單位業務費剩下可自由用的 13,189'),
-        ('規劃中 同單位先撥後花 印刷費→講師費', dict(T, from_subject='印刷費', to_subject='講師費'), 13189, '丙單位業務費剩下可自由用的錢只有 13,189（講師費沒有超支）'),
+        # #208：同單位同屬性內的規劃只在科目間移動，上限＝流出科目自己的可用；跨單位才受控管組剩下的錢限制
+        ('規劃中 同單位 印刷費→膳費（上限＝印刷費可用）', dict(T, from_subject='印刷費', to_subject='膳費'), 36900, ''),
+        ('規劃中 同單位 印刷費→講師費（上限＝印刷費可用）', dict(T, from_subject='印刷費', to_subject='講師費'), 36900, ''),
         ('規劃中 跨單位 印刷費→乙組', dict(T, from_subject='印刷費', to_owner='乙組', to_subject='印刷費'), 13189, None),
         ('已流用 同單位 講座鐘點費→雜支（上限＝科目自己的可用）', dict(T, status='executed', from_subject='講座鐘點費', to_subject='雜支'), 17846, ''),
     )
@@ -538,12 +510,17 @@ def oracle_check(pid, label):
     trs = [t for t in d['transfers'] if t['project_id'] == pid]
     bad = []
     for b in [b for b in d['budgets'] if b['project_id'] == pid]:
+        # #208：我的帳雙邊計入規劃流用；對帳餘額只算已流用與已核銷。
         inc = sum(t['amount'] for t in trs if t['status'] == 'executed' and t['to_budget_item_id'] == b['id'])
         out = sum(t['amount'] for t in trs if t['status'] == 'executed' and t['from_budget_item_id'] == b['id'])
         res = sum(t['amount'] or 0 for t in trs if t['status'] == 'planned' and t['from_budget_item_id'] == b['id'])
+        pin = sum(t['amount'] or 0 for t in trs if t['status'] == 'planned' and t['from_budget_item_id'] and (t['amount'] or 0) > 0
+                  and (t['source'], (t['to_owner'] or '').strip(), (t['to_category'] or '').strip(), (t['to_subject'] or '').strip()) == (b['source'], b['owner'], b['category'], b['subject']))
         spent = sum(e['amount'] for e in exps if e['budget_item_id'] == b['id'] and not e['voided'])
-        budget = b['initial'] + inc - out
-        exp = dict(incoming=inc, outgoing=out, budget=budget, spent=spent, balance=budget - spent, reserved_out=res, available_balance=budget - spent - res)
+        confirmed = sum(e['amount'] for e in exps if e['budget_item_id'] == b['id'] and e['status'] == 'confirmed')
+        budget = b['initial'] + inc + pin - out - res
+        exp = dict(incoming=inc + pin, outgoing=out + res, budget=budget, spent=spent, balance=budget - spent, reserved_out=res, planned_inbound=pin,
+                   available_balance=budget - spent, company_balance=b['initial'] + inc - out - confirmed)
         for k, v in exp.items():
             if round(b[k]) != round(v): bad.append((b['owner'], b['subject'], k, b[k], v))
     R.check(f'{label}: 預算明細計算與獨立重算一致', not bad, bad[:5])
@@ -801,7 +778,8 @@ def check_181(main_pid):
         if b['budget_code']: c.act('budget_code_save', data=dict(project_id=pid, source=b['source'], category=b['category'], subject=b['subject'], budget_code=''))
     data = c.data()
     for project_id, owners in ((main_pid, sorted({b['owner'] for b in data['budgets'] if b['project_id'] == main_pid})), (pid, ['甲組', '乙組'])):
-        for rt in ('general', 'reconciliation'):
+        # #208 起一般報表拿掉帳面餘額、流入流出含規劃，已無法與第 181 項改版前逐欄比對；對帳報表不受 #208 影響，仍逐欄比對。
+        for rt in ('reconciliation',):
             same = same_except_192(undo_200(undo_195(new_app.build_export_sheets(data, project_id, owners, True, rt))), undo_200(undo_195(rename_169(head.build_export_sheets(data, project_id, owners, True, rt)), drop_notes_sheet=True), rename=False))
             R.check(f'#181 無編號時匯出與第 181 項改版前逐欄相同（專案 {project_id}、{rt}）', same)
     head.DB_PATH = new_app.DB_PATH = srv.db
@@ -1540,11 +1518,16 @@ try:
     # planned reserve
     c.act('transfer_save', data=dict(project_id=PT, status='planned', source='補助款', from_owner='甲組', from_subject='雜支', from_category='業務費', to_category='業務費', amount=8000, note='規劃'))
     R.check('規劃流用圈存 8000，可用 2000', item(PT, '甲組', '雜支')['available_balance'] == 2000, item(PT, '甲組', '雜支'))
-    R.check('#155 可用餘額仍扣待核銷、流出額度不扣待核銷', item(PT,'甲組','印刷費')['available_balance']==2000 and item(PT,'甲組','印刷費')['transfer_room']==27000, item(PT,'甲組','印刷費'))
-    R.check('規劃不計入流出', item(PT, '甲組', '雜支')['outgoing'] == 0)
-    R.expect_error('已核銷不得占用科目規劃圈存', c.err('expense_save', data=dict(project_id=PT, batch_id=create_test_batch(PT,TODAY.isoformat(),'測試批次'), source='補助款', owner='甲組', subject='雜支', category='業務費', amount=2001, voucher_date=TODAY.isoformat())), '規劃流出')
+    R.check('#208 可用餘額扣待核銷，可流出額＝可用餘額', item(PT,'甲組','印刷費')['available_balance']==2000 and item(PT,'甲組','印刷費')['transfer_room']==2000, item(PT,'甲組','印刷費'))
+    R.check('#208 規劃流出計入流出', item(PT, '甲組', '雜支')['outgoing'] == 8000 and item(PT, '甲組', '雜支')['reserved_out'] == 8000, item(PT, '甲組', '雜支'))
+    over_planned = c.act('expense_save', data=dict(project_id=PT, batch_id=create_test_batch(PT,TODAY.isoformat(),'測試批次'), source='補助款', owner='甲組', subject='雜支', category='業務費', amount=2001, voucher_date=TODAY.isoformat()))
+    R.check('#208 規劃流出已在我的帳扣除：超過科目可用只需確認、未寫入', over_planned.get('confirmation_required') and item(PT, '甲組', '雜支')['spent'] == 0, over_planned)
     R.expect_error('其他規劃不得超過剩餘可圈存', c.err('transfer_save', data=dict(project_id=PT, status='planned', source='補助款', from_owner='甲組', from_subject='雜支', from_category='業務費', to_category='業務費', amount=2001)), '不能流出：最多 2,000 元，請改小金額')
-    R.expect_error('預算調降不得低於圈存', c.err('budget_save', data=dict(id=item(PT, '甲組', '雜支')['id'], project_id=PT, source='補助款', owner='甲組', subject='雜支', category='業務費', initial=7999)), '規劃流出')
+    misc_initial = item(PT, '甲組', '雜支')['initial']
+    lowered = c.err('budget_save', data=dict(id=item(PT, '甲組', '雜支')['id'], project_id=PT, source='補助款', owner='甲組', subject='雜支', category='業務費', initial=7999))
+    lowered_item = item(PT, '甲組', '雜支')
+    R.check('#208 預算調降低於規劃流出：與已流用相同，只受控管組上限限制，科目可用變負數', lowered is None and lowered_item['available_balance'] == -1, (lowered, lowered_item))
+    c.act('budget_save', data=dict(id=lowered_item['id'], project_id=PT, source='補助款', owner='甲組', subject='雜支', category='業務費', initial=misc_initial))
     R.expect_error('規劃中若有流出屬性，流入屬性必須相同', c.err('transfer_save', data=dict(project_id=PT, status='planned', source='補助款', from_owner='甲組', from_subject='雜支', from_category='業務費', to_category='人事費', amount=1)), '必須相同')
     R.check('規劃中可只填備註', c.err('transfer_save', data=dict(project_id=PT, status='planned', note='只有備註')) is None)
     # #203 存成已流用自動鎖定、規劃中不鎖；測完刪掉這筆，不影響後面金額
@@ -1607,7 +1590,7 @@ try:
     c.act('transfer_save',data=dict(project_id=PR,status='planned',date='2026/06/01',source='補助款',from_owner='甲組',from_subject='印刷費',from_category='業務費',to_owner='乙組',to_subject='雜支',to_category='業務費',amount=80))
     planned=max(t['id'] for t in c.data()['transfers'] if t['project_id']==PR)
     reserved_error=c.err('expense_save',data=dict(project_id=PR, batch_id=create_test_batch(PR,'','測試批次'),source='補助款',owner='甲組',subject='雜支',category='業務費',amount=21))
-    R.check('#79 跨單位圈存扣除單位核銷額度（#98 訊息變化）','規劃流出共 80 元' in reserved_error and '印刷費 → 乙組／業務費／雜支 80 元' in reserved_error and '可用 20 元' in reserved_error,reserved_error)
+    R.check('#208 跨單位規劃流出已在甲組扣除，核銷超過剩餘 20 元被擋','還差 1 元' in (reserved_error or ''),reserved_error)
     R.check('#80 不同經費屬性不可挪用額度',c.err('expense_save',data=dict(project_id=PR, batch_id=create_test_batch(PR,'','測試批次'),source='補助款',owner='甲組',subject='印刷費',category='設備費',amount=501)) is not None)
     res=c.act('transfer_bulk_execute',project_id=PR,ids=[planned])
     R.check('#77 缺少流入明細時先要求確認',res.get('confirmation_required') and len(res['missing_budget_items'])==1,res)
@@ -1693,7 +1676,7 @@ try:
     c.act('expense_save',data=dict(project_id=P151CAP,batch_id=create_test_batch(P151CAP,'2026/06/02','流入端核銷'),source='補助款',owner='流入乙',subject='科目',category='業務費',amount=40,voucher_date='2026/06/02'))
     res=c.act('transfer_bulk_plan',project_id=P151CAP,ids=[p151_bad['id'],p151_safe['id']])
     p151cap_now={t['id']:t for t in c.data()['transfers'] if t['project_id']==P151CAP}
-    R.check('#151 流入端組合額度不足只指出肇因紀錄且整批回滾',res.get('blocked') and res['blocked'][0].get('ids')==[p151_bad['id']] and '同單位同屬性' in res['blocked'][0]['reason'] and all(p151cap_now[t['id']]['status']=='executed' for t in (p151_bad,p151_safe)),res)
+    R.check('#208 轉回規劃中不改變我的帳；公司帳變負數只要求確認、未寫入',res.get('confirmation_required') and not res.get('blocked') and [x['owner'] for x in res.get('overdraws',[])]==['流入乙'] and all(p151cap_now[t['id']]['status']=='executed' for t in (p151_bad,p151_safe)),res)
 
     P159=mkproject('P159-GROUPED',total=1000)
     c.act('reference_save_many',project_id=P159,kind='owner',values=['流出組','流入組'])
@@ -1706,7 +1689,7 @@ try:
     c.act('expense_save',data=dict(project_id=P159,batch_id=create_test_batch(P159,'2026/06/04','已核銷批次'),source='補助款',owner='流入組',subject='承接科目',category='業務費',amount=90,voucher_date='2026/06/04'))
     p159_ids=[t['id'] for t in c.data()['transfers'] if t['project_id']==P159]
     res=c.act('transfer_bulk_plan',project_id=P159,ids=p159_ids)
-    R.check('#159 同一控管組不足時原因只出現一次且列出三筆',len(res.get('blocked',[]))==1 and set(res['blocked'][0]['ids'])==set(p159_ids) and '同單位同屬性「流入組／補助款／業務費」' in res['blocked'][0]['reason'] and '40 元' in res['blocked'][0]['advice'],res)
+    R.check('#208 三筆轉回規劃中：我的帳不變，公司帳負數只要求確認、未寫入',res.get('confirmation_required') and not res.get('blocked') and any(x['subject']=='承接科目' for x in res.get('overdraws',[])) and all(t['status']=='executed' for t in c.data()['transfers'] if t['id'] in p159_ids),res)
 
     P151OD=mkproject('P151-ITEM-OD',total=10000)
     c.act('reference_save_many',project_id=P151OD,kind='owner',values=['來源單位','承接單位'])
@@ -1741,7 +1724,7 @@ try:
     c.act('transfer_save',data=dict(project_id=P151CHAIN,status='planned',date='2026/06/02',source='補助款',from_owner='中繼乙',from_subject='科目',from_category='業務費',to_owner='終點丙',to_subject='科目',to_category='業務費',amount=10))
     res=c.act('transfer_bulk_plan',project_id=P151CHAIN,ids=[p151first['id']])
     p151chain_rows=[t for t in c.data()['transfers'] if t['project_id']==P151CHAIN]
-    R.check('#151 連續流用的流入明細被後續規劃圈存時拒絕並定位首筆',res.get('blocked') and res['blocked'][0].get('ids')==[p151first['id']] and '規劃流出' in res['blocked'][0]['reason'] and all(t['status']==('executed' if t['id']==p151first['id'] else 'planned') for t in p151chain_rows),res)
+    R.check('#208 連續流用的首筆轉回規劃中：我的帳不變、公司帳不為負，直接轉換',res.get('count')==1 and not res.get('blocked') and all(t['status']=='planned' for t in p151chain_rows),res)
     r = c.act('transfer_bulk_delete', project_id=PT, ids=[])
     R.check('空清單刪除不出錯', r.get('count') == 0, r)
     oracle_check(PO, 'P-OVD')
@@ -1835,7 +1818,7 @@ try:
     R.check('總表最後列為專案合計', total_row[0].value == '專案合計', total_row[0].value)
     d = c.data(); pb = [x for x in d['budgets'] if x['project_id'] == P]; pe = [x for x in d['expenses'] if x['project_id'] == P and not x['voided']]
     conf = sum(x['amount'] for x in pe if x['submitted_date']); pend = sum(x['amount'] for x in pe if not x['submitted_date'])
-    R.check('合計：初始/已核銷/待核銷/帳面餘額與 DB 一致', [total_row[i].value for i in (3, 7, 8, 9)] == [sum(x['initial'] for x in pb), conf, pend, sum(x['budget'] for x in pb) - conf - pend], [total_row[i].value for i in (3, 7, 8, 9)])
+    R.check('合計：初始/已核銷/待核銷/可用餘額與 DB 一致', [total_row[i].value for i in (3, 7, 8, 9)] == [sum(x['initial'] for x in pb), conf, pend, sum(x['budget'] for x in pb) - conf - pend], [total_row[i].value for i in (3, 7, 8, 9)])
     cell = total_row[3]
     R.check('Excel 金額為數值、格式 #,##0、靠右', isinstance(cell.value, (int, float)) and '#,##0' in cell.number_format and cell.alignment.horizontal == 'right', (type(cell.value), cell.number_format, cell.alignment.horizontal))
     kr = list(sh['核銷彙總'].iter_rows(values_only=False))
@@ -2052,11 +2035,9 @@ try:
         c.act('budget_save', data=dict(project_id=reserve_pid, source='補助款', owner='甲組', category='業務費', subject=subject, initial=initial))
     c.act('transfer_save', data=dict(project_id=reserve_pid, status='planned', source='補助款', from_owner='甲組', from_category='業務費', from_subject='雜支', to_owner='甲組', to_category='業務費', to_subject='講師費', amount=100))
     reserve_id = max(t['id'] for t in c.data()['transfers'] if t['project_id'] == reserve_pid)
-    blocked_reserve = c.err('expense_save', data=dict(project_id=reserve_pid, batch_id=create_test_batch(reserve_pid,'','測試批次'), source='補助款', owner='甲組', category='業務費', subject='印刷費', amount=1))
-    R.check('#98 同單位規劃保留組合並詳列來源且不顯示編號', '規劃流出共 100 元' in blocked_reserve and '雜支 → 甲組／業務費／講師費 100 元' in blocked_reserve and f'#{reserve_id}' not in blocked_reserve and '可用 0 元' in blocked_reserve, blocked_reserve)
-    c.act('transfer_bulk_delete', project_id=reserve_pid, ids=[reserve_id])
-    c.act('expense_save', data=dict(project_id=reserve_pid, batch_id=create_test_batch(reserve_pid,'','測試批次'), source='補助款', owner='甲組', category='業務費', subject='印刷費', amount=1))
-    R.check('#98 刪除規劃後可核銷', any(e['project_id'] == reserve_pid and e['subject'] == '印刷費' for e in c.data()['expenses']))
+    blocked_reserve = c.act('expense_save', data=dict(project_id=reserve_pid, batch_id=create_test_batch(reserve_pid,'','測試批次'), source='補助款', owner='甲組', category='業務費', subject='印刷費', amount=1))
+    R.check('#208 同單位規劃流入的錢屬於講師費；同組其他科目的待核銷與已流用相同，在整組額度內可記', blocked_reserve.get('ok') and item(reserve_pid, '甲組', '講師費')['available_balance'] == 100 and item(reserve_pid, '甲組', '印刷費')['available_balance'] == -1, blocked_reserve)
+    R.expect_error('#208 整組額度用完後再記 100 元被擋', c.err('expense_save', data=dict(project_id=reserve_pid, batch_id=create_test_batch(reserve_pid,'','測試批次'), source='補助款', owner='甲組', category='業務費', subject='講師費', amount=100)), '還差 1 元')
     # #155 regression: confirmed expense save/import must still access date.today()
     app_source=(Path(__file__).resolve().parents[2]/'src'/'app.py').read_text(encoding='utf-8')
     ast.parse(app_source)
@@ -2074,7 +2055,8 @@ try:
     confirmed_id=next(e['id'] for e in c.data()['expenses'] if e['project_id']==confirmed_pid and e['note']==confirmed_data.get('note',''))
     c.act('expense_save',data={**confirmed_data,'id':confirmed_id})
     R.check('#155 編輯既有核銷不重複扣除舊金額',next(e['amount'] for e in c.data()['expenses'] if e['id']==confirmed_id)==30)
-    R.expect_error('#155 編輯核銷後低於科目規劃圈存（#200-G 用語：扣掉已核銷後）',c.err('expense_save',data={**confirmed_data,'id':confirmed_id,'amount':41}),'扣掉已核銷後')
+    over_edit=c.act('expense_save',data={**confirmed_data,'id':confirmed_id,'amount':41})
+    R.check('#208 編輯核銷超過科目可用（規劃流出已扣）只需確認、未寫入',over_edit.get('confirmation_required') and next(e['amount'] for e in c.data()['expenses'] if e['id']==confirmed_id)==30,over_edit)
     imported=c.act('import_expenses',project_id=confirmed_pid,rows=[dict(submitted_date=date.today().isoformat(),voucher_date=date.today().isoformat(),source='補助款',owner='日期組',category='業務費',subject='日期科目',amount=10,batch_description='日期遮蔽匯入')],batch_mode='merge')
     R.check('#155 兩個日期齊全的核銷可匯入',imported['count']==1,imported)
     pending_pid=mkproject('P-PENDING-ROOM',total=100)
@@ -2176,14 +2158,15 @@ try:
     unit_transfer_rows = list(planned_sheets['比率組_流用紀錄'].iter_rows(values_only=True))
     R.check('#107／#195 一般及單位匯出納入欄位空白的規劃流用，狀態在第一欄', planned_rows[0][0] == '狀態' and planned_rows[1][0] == '規劃中' and planned_rows[1][6] in ('', None) and unit_transfer_rows[0][0] == '狀態' and unit_transfer_rows[1][0] == '規劃中', (planned_rows, unit_transfer_rows))
     planned_total = next(row for row in planned_sheets['專案經費總表'].iter_rows(values_only=True) if row[0] == '專案合計')
-    R.check('#106／#195 匯出帳面與可用餘額分列，說明改在表格下方、不再有餘額說明工作表', planned_total[9:11] == (351, 350) and '餘額說明' not in planned_sheets, planned_total)
+    planned_head = next(planned_sheets['專案經費總表'].iter_rows(values_only=True))
+    R.check('#208／#195 匯出流出含規劃 1 元、可用餘額 350、不再有帳面餘額欄與餘額說明工作表', planned_total[planned_head.index('流出')] == 1 and planned_total[planned_head.index('可用餘額')] == 350 and '帳面餘額' not in planned_head and '餘額說明' not in planned_sheets, (planned_head, planned_total))
     planned_mail = c.post('/api/email/preview', {'project_id': rate_pid, 'recipient_ids': [rate_recipient], 'manager_scopes': {str(rate_recipient): {'mode': 'all'}}, 'formats': ['xlsx']})['messages'][0]['html']
-    R.check('#106 Email 帳面與可用餘額相差規劃保留', '<th>帳面餘額</th><td>351</td>' in planned_mail and '<th>可用餘額</th><td>350</td>' in planned_mail and '帳面餘額＝' in planned_mail, planned_mail[:900])
-    R.check('#189 驗收：Email 摘要餘額說明改白話、一字不差，不再出現同單位同屬性', EMAIL_BALANCE_NOTE_189 in planned_mail and '同單位同屬性的科目共用額度' not in planned_mail, [s.split('</p>', 1)[0] for s in planned_mail.split('<p class="balance-note">')[1:]])
+    R.check('#208 Email 只列可用餘額 350，不再有帳面餘額', '<th>可用餘額</th><td>350</td>' in planned_mail and '帳面餘額' not in planned_mail, planned_mail[:900])
+    R.check('#208 Email 摘要下方說明與匯出列點一字不差，不再出現同單位同屬性', '<li>可用餘額＝流用後預算扣除已核銷與待核銷。</li><li>流入、流出含規劃中的流用。</li>' in planned_mail and '同單位同屬性的科目共用額度' not in planned_mail, planned_mail[-600:])
     note_rows = [r[0] for r in planned_sheets['比率組_經費'].iter_rows(values_only=True) if r and isinstance(r[0], str) and r[0].startswith('・')]
     total_note_rows = [r[0] for r in planned_sheets['專案經費總表'].iter_rows(values_only=True) if r and isinstance(r[0], str) and r[0].startswith('・')]
-    R.check('#195 單位經費表下方列點：帳面餘額、可用餘額、小計列的可用餘額', note_rows == ['・帳面餘額：流用後預算扣除已核銷與待核銷後的金額。', '・可用餘額：帳面餘額再扣除規劃中的流出；已有規劃流用補足的超支不再算負數。', '・小計列的可用餘額：' + EXPORT_SHARED_NOTE_189], note_rows)
-    R.check('#195 專案經費總表下方列點：帳面餘額、可用餘額', total_note_rows == ['・帳面餘額：流用後預算扣除已核銷與待核銷後的金額。', '・可用餘額：帳面餘額再扣除規劃中的流出；已有規劃流用補足的超支不再算負數。'], total_note_rows)
+    R.check('#208 單位經費表下方列點：可用餘額、流入流出含規劃、小計列', note_rows == ['・可用餘額＝流用後預算扣除已核銷與待核銷。', '・流入、流出含規劃中的流用。', '・小計列為同單位、同經費類別、同屬性各科目的可用餘額合計。'], note_rows)
+    R.check('#208 專案經費總表下方列點：可用餘額、流入流出含規劃', total_note_rows == ['・可用餘額＝流用後預算扣除已核銷與待核銷。', '・流入、流出含規劃中的流用。'], total_note_rows)
     bad_date_csv = '登錄日期,憑證日期,經費類別,單位,經費屬性,預算科目,核銷金額\n46100,2026/03/01,補助款,比率組,業務費,雜支,1\n'
     bad_date_preview = c.post('/api/preview-expenses', {'project_id': rate_pid, 'files': [{'name': 'serial.csv', 'data': base64.b64encode(bad_date_csv.encode()).decode()}]})
     R.check('#104 CSV 純數字日期拒絕並標列號', any('serial.csv 第 2 列' in error and '日期' in error for error in bad_date_preview['errors']), bad_date_preview['errors'])
@@ -2376,30 +2359,29 @@ try:
     book200 = xlsx_sheets(c.get('/api/export-data', project_id=p1, scope='all', owner=['甲'], format='xlsx')[2])
     rows200 = [list(r) for r in book200['甲_經費'].iter_rows(values_only=True)]
     h200 = rows200[0]; unit_total = next(r for r in rows200 if '單位合計' in r)
-    R.check('#200① 匯出單位合計可用餘額＝畫面（各科目可用加總 1,700）', screen_jia == 1700 and unit_total[h200.index('可用餘額')] == 1700, (screen_jia, unit_total))
+    R.check('#208① 同單位規劃一進一出抵銷：匯出單位合計可用餘額＝畫面＝2,000', screen_jia == 2000 and unit_total[h200.index('可用餘額')] == 2000, (screen_jia, unit_total))
     _, _, db200 = c.get('/api/backup'); tmp200 = RUN / 'review200.db'; tmp200.write_bytes(db200)
     code200 = ("import sys,json\nsys.path.insert(0,r'%s')\nimport app\nfrom pathlib import Path\napp.DB_PATH=Path(r'%s')\nr=app.email_report_data(%d)\n"
                "print(json.dumps({'project':r['available'],'units':{u['name']:u['available'] for u in r['units']}},ensure_ascii=False))") % (str(ROOT / 'src'), str(tmp200), p1)
     import subprocess
     out200 = subprocess.run([sys.executable, '-c', code200], capture_output=True, text=True, encoding='utf-8', cwd=str(ROOT))
     em200 = json.loads(out200.stdout.strip().splitlines()[-1]) if out200.stdout.strip() else {}
-    R.check('#200① Email 單位與專案可用餘額＝畫面（甲 1,700、專案 2,700）', em200.get('units', {}).get('甲') == 1700 and em200.get('project') == 2700, (em200, out200.stderr[-300:]))
-    # ② 未來登錄日期的核銷不可吃掉規劃流出保留的錢
+    R.check('#208① Email 單位與專案可用餘額＝畫面（甲 2,000、專案 3,000）', em200.get('units', {}).get('甲') == 2000 and em200.get('project') == 3000, (em200, out200.stderr[-300:]))
+    # ② 跨單位規劃流出已在甲扣除；今天與未來登錄日期的核銷都算在我的帳
     p2 = setup200('P-200B')
     c.act('transfer_save', data=tr200(p2, status='planned', from_owner='甲', from_subject='A', to_owner='乙', to_subject='C', amount=600))
-    R.expect_error('#200② 今天登錄 500 元仍被擋（保留 600）', c.err('expense_save', data=exp200(p2, 500, yest200, yest200), overspend_confirmed=True), '規劃流出')
-    R.expect_error('#200② 未來登錄日期 500 元也被擋', c.err('expense_save', data=exp200(p2, 500, tom200, yest200), overspend_confirmed=True), '規劃流出')
-    R.check('#200② 未來登錄日期 400 元可存（到期後仍保留 600）', 'batch_id' in c.act('expense_save', data=exp200(p2, 400, tom200, yest200), overspend_confirmed=True))
-    R.expect_error('#200② 再一筆未來 100 元超過保留額被擋', c.err('expense_save', data=exp200(p2, 100, tom200, yest200), overspend_confirmed=True), '規劃流出')
+    R.check('#208② 今天登錄 500 元可存（甲剩 1,400，A 科目超支需確認）', 'batch_id' in c.act('expense_save', data=exp200(p2, 500, yest200, yest200), overspend_confirmed=True))
+    R.expect_error('#208② 未來登錄日期 901 元超過甲剩下的 900 被擋', c.err('expense_save', data=exp200(p2, 901, tom200, yest200), overspend_confirmed=True), '還差 1 元')
+    R.check('#208② 未來登錄日期 900 元可存', 'batch_id' in c.act('expense_save', data=exp200(p2, 900, tom200, yest200), overspend_confirmed=True))
+    R.check('#208② 乙 C 可用 1,600（規劃流入完整計入）', it200(p2, '乙', 'C')['available_balance'] == 1600, it200(p2, '乙', 'C'))
     # ③ 規劃轉已流用：表單與批次轉換同一規則
     p3 = setup200('P-200C')
     c.act('transfer_save', data=tr200(p3, status='planned', from_owner='甲', from_subject='A', to_owner='乙', to_subject='C', amount=600))
     c.act('expense_save', data=exp200(p3, 800))
     tid3 = next(x['id'] for x in c.data()['transfers'] if x['project_id'] == p3)
     r3 = c.act('transfer_save', data=tr200(p3, id=tid3, status='executed', from_owner='甲', from_subject='A', to_owner='乙', to_subject='C', amount=600))
-    R.check('#200③ 表單改已流用：可用不足時先要求確認（不再直接拒絕）', r3.get('confirmation_required') and r3.get('reason') == 'available_shortfall' and r3['shortfalls'][0]['amount'] == 400 and next(x for x in c.data()['transfers'] if x['id'] == tid3)['status'] == 'planned', r3)
-    r3b = c.act('transfer_save', data=tr200(p3, id=tid3, status='executed', from_owner='甲', from_subject='A', to_owner='乙', to_subject='C', amount=600), confirm_shortfall=True)
-    R.check('#200③ 確認後執行成功，與批次轉換結果相同', r3b.get('ok') and not r3b.get('confirmation_required') and next(x for x in c.data()['transfers'] if x['id'] == tid3)['status'] == 'executed', r3b)
+    R.check('#208③ 表單改已流用：我的帳不變，不需確認直接轉換', r3.get('ok') and not r3.get('confirmation_required') and next(x for x in c.data()['transfers'] if x['id'] == tid3)['status'] == 'executed' and it200(p3, '甲', 'A')['available_balance'] == -400, r3)
+    R.check('#208③ 轉換後對帳餘額：甲 A 400、乙 C 1,600', (it200(p3, '甲', 'A')['company_balance'], it200(p3, '乙', 'C')['company_balance']) == (400, 1600), (it200(p3, '甲', 'A'), it200(p3, '乙', 'C')))
     R.expect_error('#200③ 扣掉已核銷後不夠仍硬性拒絕', c.err('transfer_save', data=tr200(p3, status='executed', from_owner='甲', from_subject='B', to_owner='乙', to_subject='C', amount=1001), confirm_shortfall=True), '不能流出')
     # ④ 復原作廢的待核銷不再被誤擋
     p4 = setup200('P-200D')
@@ -2475,9 +2457,9 @@ try:
     reserved_backup = RUN / 'over-reserved-restore.db'; reserved_backup.write_bytes(restore_source)
     with sqlite3.connect(reserved_backup) as audit:
         planned_id = audit.execute("SELECT id FROM transfers WHERE status='planned' AND from_budget_item_id IS NOT NULL LIMIT 1").fetchone()[0]
-        audit.execute('UPDATE transfers SET amount=9000000 WHERE id=?', (planned_id,))
+        audit.execute("UPDATE transfers SET amount=9000000,to_owner='',to_subject='',to_budget_item_id=NULL WHERE id=?", (planned_id,))  # #208：只扣流出，才會超過額度
     reserved_preview = c.post('/api/restore', {'data': base64.b64encode(reserved_backup.read_bytes()).decode()})
-    R.check('#102-2 圈存大於明細餘額的人造備份列出規劃圈存問題', reserved_preview.get('confirmation_required') and any(x['level'] == '規劃流出' for x in reserved_preview.get('issues', [])), reserved_preview)
+    R.check('#208 規劃流出大於預算的人造備份：我的帳超過控管額度，還原前列出問題', reserved_preview.get('confirmation_required') and bool(reserved_preview.get('issues')), reserved_preview)
     bad_backup = RUN / 'over-cap-restore.db'; bad_backup.write_bytes(restore_source)
     main_id = c.project('P-MAIN')['id']
     with sqlite3.connect(bad_backup) as audit:
